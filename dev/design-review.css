@@ -1,0 +1,232 @@
+/* ChatGPT review iterations. A and the installed renderer are unchanged. */
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) {
+  --review-branch-bg:#eef4ff; --review-branch-fg:#355c9a;
+  --review-tree-bg:#e8f6ee; --review-tree-fg:#2e704f;
+  --review-quiet:#657183; --review-group-bg:#fafbfc;
+  --review-red-bg:#fdecec; --review-red-fg:#b42318;
+  --review-orange-bg:#fff3e8; --review-orange-fg:#99501c;
+}
+:root[data-theme=dark] .window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) {
+  --review-branch-bg:#1e304c; --review-branch-fg:#a8c8ff;
+  --review-tree-bg:#16362b; --review-tree-fg:#94ddba;
+  --review-quiet:#a4adbb; --review-group-bg:#131922;
+  --review-red-bg:#40242b; --review-red-fg:#ff9a9a;
+  --review-orange-bg:#382b21; --review-orange-fg:#f5b986;
+}
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .repo-row .repo-label { gap:8px; font-size:13px; font-weight:600 }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .tree-count {
+  height:18px; margin-left:-2px; padding:0 6px; border-radius:999px; line-height:18px;
+  color:var(--review-tree-fg); background:var(--review-tree-bg); font-size:11px; font-weight:600;
+}
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .board-table col:nth-child(2) { width:350px !important }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .repo-row .branch {
+  padding:2px 8px; border-radius:6px; font-size:12px; font-weight:500;
+}
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .repo-row .branch.feature { color:var(--review-branch-fg); background:var(--review-branch-bg) }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .commit { color:var(--review-quiet); font-size:12px; font-weight:400 }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .badges .badge {
+  height:18px; line-height:18px; padding:0 6px; font-size:11px; font-weight:600; border-radius:999px;
+}
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .badges .badge.red { --accent:var(--review-red-fg); --badge:var(--review-red-bg) }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .badges .badge.orange { --accent:var(--review-orange-fg); --badge:var(--review-orange-bg) }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .badges .badge.blue { --accent:var(--review-branch-fg); --badge:var(--review-branch-bg) }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .badges .badge.quiet { color:var(--review-quiet); font-weight:400 }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .metric { padding-block:7px }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .metric-label { font-size:11.5px; font-weight:500; line-height:18px }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .metric-icon { width:18px; height:18px; flex-basis:18px }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .metric strong { font-size:28px; line-height:30px; font-weight:700 }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .metric:is(.green,.blue) strong,
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .metric strong.dim { color:var(--muted) }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .metric .meter { width:24px }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .metric.active {
+  border:1px solid #7aa2f7; box-shadow:inset 0 0 0 1px rgb(122 162 247 / .15);
+}
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .group-heading {
+  width:100%; min-height:32px; padding-inline:12px; margin:0; gap:8px;
+  border-radius:8px 8px 0 0; border-bottom:1px solid var(--subline); background:var(--review-group-bg);
+}
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .group-heading strong { font-size:13px; font-weight:600; letter-spacing:0 }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .group-heading .group-icon { font-size:15px }
+.window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .group-heading .count { font-size:11px; font-weight:600 }
+@media (max-width:970px) {
+  .window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .window-tools .search { min-width:92px }
+  .window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .board-table col:nth-child(2) { width:28% !important }
+  .window:is([data-ab=c],[data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .repo-row .branch > span:last-child {
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+    white-space:normal; overflow-wrap:anywhere; line-height:15px;
+  }
+}
+
+.window[data-ab] .scroll-board { overflow-anchor:none }
+
+/* Review round two: use whitespace instead of drawing a second container. */
+.window:is([data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .group-heading {
+  background:transparent; border:0; box-shadow:none; border-radius:0; margin-bottom:6px;
+}
+/* Keep the branch width and text contrast, not the colored container. */
+.window:is([data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .repo-row .branch:is(.feature,.main) {
+  padding:0 4px; background:transparent; border:0; box-shadow:none;
+  font-size:12px; font-weight:500; line-height:1.45;
+}
+:root[data-theme=dark] .window:is([data-ab=d],[data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .repo-row .branch.feature { color:#a3bfe6 }
+
+/* E: selectively separate repo blocks, never every row of their worktrees. */
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) { --review-list-rule:rgb(15 23 42 / .07) }
+:root[data-theme=dark] .window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) { --review-list-rule:rgb(148 163 184 / .12) }
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr:is(.repo-row,.worktree-row) > td {
+  position:relative; border-bottom-color:transparent;
+}
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr:is(.repo-row,.worktree-row):has(+ tr.repo-row) > td::after,
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row:has(+ tr.worktree-row) > td::after {
+  content:""; position:absolute; bottom:-1px; left:var(--inset-rule-start,0px); right:var(--inset-rule-end,0px); height:1px;
+  background:var(--review-list-rule); pointer-events:none;
+}
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr > td:first-child { --inset-rule-start:12px }
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr > td:last-child { --inset-rule-end:12px }
+
+/* Same four controls and hit targets, with one consistent visual rhythm. */
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr:is(.repo-row,.worktree-row) > td:last-child {
+  padding-inline:7px;
+}
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .actions { align-items:center; gap:2px; flex-shrink:0 }
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .actions .icon-button {
+  width:28px; min-width:28px; height:28px; padding:0; border:none; border-radius:5px;
+  background:transparent; color:var(--action-ink); transition:none;
+}
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .actions .icon-button svg { width:13px; height:13px }
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .actions .icon-button:is(:hover,:focus-visible):not(:disabled) {
+  background:var(--main-fill); color:var(--action-hover);
+}
+:root .window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .actions .icon-button:focus-visible {
+  outline:2px solid var(--blue); outline-offset:1px;
+}
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .repo-row .repo-label { font-size:14px; font-weight:600 }
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .worktree-row .repo-label { font-size:13px; font-weight:500 }
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .worktree-row .repo-label:has(.home) { font-weight:600 }
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .worktree-row .repo-label.muted { font-weight:400; color:var(--quiet-label) }
+.window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row + tr.worktree-row > td { padding-top:4px }
+/* In the compact viewport, keep the approved D label sizing rather than clip names. */
+@media (max-width:970px) {
+  .window:is([data-ab=e],[data-ab=f],[data-ab=g],[data-ab=h],[data-ab=i]) .repo-row .repo-label { font-size:13px }
+}
+
+/* F: three ways out of the row, then the inspector. Keep 28px hit targets. */
+.window[data-ab=f] .board-table .ant-table-tbody > tr:is(.repo-row,.worktree-row) > td:last-child {
+  padding-inline:3px;
+}
+.window[data-ab=f] .actions .icon-button:last-child { margin-inline-start:8px }
+
+/* G: identity + action at the top, branch + context underneath. Same data and controls. */
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table :is(table,.ant-table-tbody) { display:block; width:100% }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table colgroup { display:none }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row {
+  display:grid; position:relative;
+  grid-template-columns:minmax(350px,37%) minmax(0,1fr) 170px 132px;
+  grid-template-rows:30px minmax(25px,auto);
+  padding-block:4px 5px;
+  align-items:center;
+}
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.worktree-row {
+  display:grid; position:relative;
+  grid-template-columns:minmax(155px,1.05fr) minmax(210px,1.35fr) minmax(65px,1.25fr) 150px 132px;
+  min-height:38px; align-items:stretch;
+  background:var(--tree);
+}
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr:is(.repo-row,.worktree-row) > td {
+  height:auto; min-width:0; border:none; align-content:center;
+}
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(1) { grid-area:1 / 1 / 2 / 3 }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(2) { grid-area:2 / 1 / 3 / 2; padding-left:38px }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(3) { grid-area:2 / 2 / 3 / 5; padding-right:17px }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(4) { grid-area:1 / 3 / 2 / 4 }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(5) { grid-area:1 / 4 / 2 / 5 }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody .repo-row .repo-label { font-size:14px; font-weight:650 }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody .repo-row .branch {
+  color:var(--ink); font-size:14px; font-weight:600; line-height:1.2;
+  padding:0; width:fit-content; background:transparent;
+}
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody .repo-row .branch .anticon { color:var(--muted); font-size:12px }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody .repo-row .branch > span:last-child {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  white-space:normal; overflow-wrap:anywhere;
+}
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .repo-row .commit { color:var(--review-quiet); font-size:12px }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .repo-row .commit time { display:block }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr:is(.repo-row,.worktree-row) > td::after { content:none }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row:has(+ tr)::after,
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.worktree-row:has(+ tr.repo-row)::after {
+  content:""; position:absolute; inset:auto 12px 0; height:1px; pointer-events:none;
+  background:var(--review-list-rule);
+}
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.worktree-row:has(+ tr.repo-row) {
+  padding-bottom:0; min-height:48px;
+}
+@media (max-width:970px) {
+  .window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row {
+    grid-template-columns:minmax(0,1fr) 0 146px 132px;
+    grid-template-rows:28px minmax(19px,auto) minmax(16px,auto);
+    padding-block:3px 4px;
+  }
+  .window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(2) { grid-area:2 / 1 / 3 / 5; line-height:1.1; }
+  .window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(3) { grid-area:3 / 1 / 4 / 5; padding-left:38px; line-height:16px; }
+  .window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.worktree-row {
+    grid-template-columns:minmax(132px,1fr) minmax(156px,1.13fr) minmax(48px,.64fr) 132px 132px;
+  }
+}
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr:is(.repo-row,.worktree-row) > td::after { content:none !important }
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.clean-fold-row > td:first-child {
+  grid-column:1 / -1;
+}
+.window:is([data-ab=g],[data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.clean-fold-row > td:not(:first-child) { display:none }
+
+/* H is G at 970px and below. The wide row has two compact reading lines. */
+@media (min-width:971px) {
+  .window:is([data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row {
+    grid-template-columns:minmax(355px,1.2fr) minmax(0,1fr) 170px 132px;
+    grid-template-rows:minmax(20px,auto) minmax(20px,auto);
+    row-gap:2px;
+    padding-block:5px;
+  }
+  .window:is([data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(1),
+  .window:is([data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(2) { line-height:18px }
+  .window:is([data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(3) {
+    grid-area:2 / 2 / 3 / 4; line-height:18px; padding-right:10px;
+  }
+  .window:is([data-ab=h],[data-ab=i]) .board-table .ant-table-tbody > tr.repo-row > td:nth-child(5) {
+    grid-area:1 / 4 / 3 / 5; align-self:start; margin-top:-4px;
+  }
+  .window:is([data-ab=h],[data-ab=i]) .repo-row .repo-toggle,
+  .window:is([data-ab=h],[data-ab=i]) .repo-row .chevron-placeholder { height:20px }
+  .window:is([data-ab=h],[data-ab=i]) .repo-row .repo-toggle { position:relative }
+  .window:is([data-ab=h],[data-ab=i]) .repo-row .repo-toggle::before {
+    content:""; position:absolute; inset:-4px 0; border-radius:5px;
+  }
+}
+
+/* I: wide worktree-only review. The status belongs to the name, not the action rail. */
+.tree-near-status { display:none }
+@media (min-width:971px) {
+  .window[data-ab=i] .board-table .ant-table-tbody > tr.worktree-row {
+    --tree-indent:26px;
+    grid-template-columns:minmax(255px,1.05fr) minmax(220px,1.2fr) minmax(70px,1.4fr) 72px 132px;
+  }
+  .window[data-ab=i] .board-table .ant-table-tbody > tr.worktree-row.preview-tree-red {
+    background:color-mix(in srgb,var(--review-red-fg) 5%,var(--tree));
+  }
+  .window[data-ab=i] .worktree-row .tree-node { background:inherit; }
+  .window[data-ab=i] .worktree-row.preview-tree-red .tree-node {
+    background:color-mix(in srgb,var(--review-red-fg) 5%,var(--tree));
+  }
+  .window[data-ab=i] .worktree-row .repo-label:has(.tree-near-status) {
+    grid-template-columns:var(--tree-node-width) minmax(0,auto) minmax(0,max-content);
+    column-gap:8px;
+  }
+  .window[data-ab=i] .worktree-row .tree-near-status { display:block; }
+  .window[data-ab=i] .tree-near-status .badges { justify-content:flex-start; gap:4px; }
+  .window[data-ab=i] .tree-near-status .badge { height:20px; line-height:20px; font-size:11px; }
+  .window[data-ab=i] .tree-near-status .badge i { display:none; }
+  .window[data-ab=i] .worktree-row:is(.preview-tree-red,.preview-tree-orange,.preview-tree-blue) > td:nth-child(4) .badges {
+    display:none;
+  }
+  .window[data-ab=i] .worktree-row .tree-node .home { color:var(--blue); }
+}

@@ -1,0 +1,46 @@
+{
+  "name": "gitboard-electron",
+  "version": "0.1.0",
+  "description": "Local multi-repository Git and Worktree dashboard for macOS",
+  "main": "electron/main.cjs",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "build": "vite build && sh native/build-worktree-helper.sh",
+    "start": "electron .",
+    "test": "node --test tests/*.test.cjs tests/*.test.mjs",
+    "pack": "electron-packager . \"GitBoard Electron\" --platform=darwin --arch=arm64 --out=artifacts --overwrite --app-bundle-id=io.github.onegaop.gitboard.electron --ignore=/tests --ignore=/src --ignore=^/node_modules --prune=false --asar --icon=assets/GitBoard.icns --ignore=^/dev --ignore=^/native --extra-resource=dist/gitboard-remove-worktree",
+    "smoke": "node tests/electron-smoke.cjs",
+    "dev:ego": "vite --mode ego",
+    "dev:ab": "vite --mode ab",
+    "test:organize": "node tests/organize-electron.cjs",
+    "test:organize:browser": "node tests/ab-layout-browser.cjs",
+    "test:removal": "node tests/worktree-removal-smoke.cjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "commonjs",
+  "productName": "GitBoard Electron",
+  "private": true,
+  "dependencies": {
+    "@ant-design/icons": "6.3.4",
+    "antd": "6.7.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.7.0",
+    "playwright": "1.65.2",
+    "vite": "8.4.2"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/onegaop/GitBoard-Electron.git"
+  }
+}

@@ -1,0 +1,70 @@
+/* A/B fixture preview only: both options render the same mounted board. */
+.window[data-ab] .window-bar { padding-left:20px }
+.ab-switch {
+  display:flex; flex:0 0 auto; gap:2px; margin-left:16px; padding:2px; border:1px solid var(--line);
+  border-radius:7px; background:var(--canvas); -webkit-app-region:no-drag;
+}
+.ab-switch button {
+  min-height:23px; padding:0 8px; border:0; border-radius:5px; cursor:pointer;
+  color:var(--muted); background:transparent; font-size:11.5px; white-space:nowrap;
+}
+.ab-switch button[aria-pressed=true] { background:var(--surface); color:var(--ink); font-weight:650 }
+.window[data-ab=b] {
+  --scan-rule:color-mix(in srgb,var(--line) 70%,transparent);
+  --scan-gap:14px;
+}
+.window[data-ab=b] .overview { padding:9px 20px 8px; }
+.window[data-ab=b] .metrics {
+  display:flex; gap:4px; padding:2px; min-height:33px; align-items:center;
+  border-bottom:1px solid var(--scan-rule);
+}
+.window[data-ab=b] .metric {
+  display:flex; align-items:center; gap:7px; width:auto; height:29px; padding:0 9px;
+  background:none; border:1px solid transparent; box-shadow:none; border-radius:5px;
+}
+.window[data-ab=b] .metric-label { color:var(--muted); font-size:12px; font-weight:550 }
+.window[data-ab=b] .metric-icon, .window[data-ab=b] .meter { display:none }
+.window[data-ab=b] .metric-bottom { margin:0 }
+.window[data-ab=b] .metric strong {
+  min-width:2ch; text-align:center; font-size:12px; line-height:18px; font-weight:650; color:var(--muted);
+}
+.window[data-ab=b] .metric:is(.red,.orange,.blue) strong:not(.dim) { color:var(--accent) }
+.window[data-ab=b] .metric.active {
+  background:var(--surface); border-color:var(--line);
+}
+.window[data-ab=b] .metric.active .metric-label { color:var(--ink); font-weight:650 }
+.window[data-ab=b] .metric:hover:not(.active) { background:var(--main-fill) }
+/* Offset the taller list viewport so even a switch at the last row retains scrollTop. */
+.window[data-ab=b] .scroll-board { padding-bottom:calc(45px + 44px); }
+.window[data-ab=b] .board-table col:nth-child(1) { width:clamp(190px,18vw,242px) !important; }
+.window[data-ab=b] .board-table col:nth-child(2) { width:clamp(246px,32vw,400px) !important; }
+.window[data-ab=b] .repo-row .branch {
+  padding:0; background:none; color:var(--ink); font-size:12.5px; font-weight:650;
+}
+.window[data-ab=b] .repo-row .branch .anticon { color:var(--muted); font-size:11px }
+.window[data-ab=b] .repo-row .branch.main { font-weight:500; color:var(--muted) }
+.window[data-ab=b] .repo-row .repo-label { font-size:13.5px; font-weight:600 }
+.window[data-ab=b] .tree-count { border:1px solid color-mix(in srgb,var(--green) 30%,var(--line)); background:none; color:var(--green) }
+.window[data-ab=b] .commit { font-size:12px }
+.window[data-ab=b] .commit time { flex-basis:57px }
+.window[data-ab=b] .badge:is(.orange,.blue,.green) { background:none }
+.window[data-ab=b] .group-heading strong { font-size:15px }
+.window[data-ab=b] .group-heading .badge.orange { color:var(--muted) }
+.window[data-ab=b] .island { border-color:var(--scan-rule); border-radius:9px }
+.window[data-ab=b] .footer { backdrop-filter:none; background:var(--chrome) }
+@media (max-width:970px) {
+  .window[data-ab=b] .overview { padding-inline:14px }
+  .window[data-ab=b] .board-table col:nth-child(1) { width:25% !important }
+  .window[data-ab=b] .board-table col:nth-child(2) { width:31% !important }
+  .window[data-ab=b] .repo-row .branch > span:last-child {
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+    white-space:normal; overflow-wrap:anywhere; line-height:15px;
+  }
+}
+
+/* Version controls belong to the preview; do not squeeze the sample toolbar. */
+@media (max-width:970px) {
+  .ab-switch { margin-left:12px }
+  .ab-switch button { min-width:23px; padding-inline:5px }
+  .ab-variant-label { display:none }
+}

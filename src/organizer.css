@@ -1,0 +1,11 @@
+/* Local board organization controls. */
+.preview-group-heading { display:flex; align-items:center; gap:4px; margin-bottom:9px; position:relative }
+.preview-group-heading .group-heading { margin-bottom:0 }
+.preview-grip { display:inline-flex; flex:none; width:16px; height:24px; align-items:center; justify-content:center; color:var(--muted); font-size:13px }
+.preview-grip[draggable="true"] { cursor:grab }
+.preview-grip[draggable="true"]:active { cursor:grabbing }
+[data-preview-target][data-preview-drop="before"] { box-shadow:inset 0 2px var(--blue) }
+[data-preview-target][data-preview-drop="after"] { box-shadow:inset 0 -2px var(--blue) }
+[data-preview-target][data-preview-drop="inside"],
+.repo-row[data-preview-selected] > td { background:color-mix(in srgb,var(--surface) 88%,var(--blue)) !important }
+.preview-group-error { color:var(--red); margin-top:8px }
