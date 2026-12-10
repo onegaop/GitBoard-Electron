@@ -1,6 +1,18 @@
-# GitBoard Electron
+# GitBoard
 
-面向 macOS 的本地多仓库 Git / Worktree 看板。Electron + React + Ant Design。看主工作树分支、定位需要处理的仓库、原位展开附属工作树。
+**Git worktree manager and multi-repository Git dashboard for macOS.**
+
+在一个看板里查看多个本地 Git 仓库：先看主工作树分支，再找出冲突、改动和远端差异，最后展开对应的 Worktree。支持分组、拖动排序、分支搜索，以及用 SourceTree、Fork 或 Tower 打开仓库。
+
+<img src="docs/screenshots/gitboard-dashboard-light.png" alt="GitBoard multi-repository Git dashboard on macOS, showing primary branches, repository status, and worktree counts" width="1340">
+
+## 界面截图
+
+| 深色模式 · 工作树展开 | 浅色模式 · 仓库详情 |
+| --- | --- |
+| [![GitBoard Git worktree manager in dark mode, with an expanded worktree list and missing worktree indicators](docs/screenshots/gitboard-worktrees-dark.png)](docs/screenshots/gitboard-worktrees-dark.png) | [![GitBoard repository details showing the current branch, latest commit, and linked worktrees](docs/screenshots/gitboard-repository-details.png)](docs/screenshots/gitboard-repository-details.png) |
+
+图片来自 macOS 应用实拍，使用虚构仓库。点击查看 2680 × 1720 原图。
 
 ## 快速开始
 
