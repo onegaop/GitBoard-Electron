@@ -62,7 +62,39 @@ const snapshot = {
     id: ['sourcetree', 'fork', 'tower', 'github-desktop'][i], label, installed: true,
   })),
 };
+const stress = new URLSearchParams(globalThis.location?.search ?? '').get('stress') === '1';
+if (stress) {
+  core[0] = repo('orbit-console', 'feature/worktree-status/readable-branches-across-window-sizes', 'feat: preserve the most important branch information while shrinking the dashboard', {
+    main: { unstaged: 2, ahead: 14, behind: 8 }, age: 19,
+    linked: [
+      ['sync-recovery', 'fix/remote-reconnect', { missing: true, prunable: true }],
+      ['navigation', 'feat/keyboard-navigation/preserve-cursor-after-focusing-filter', { untracked: 1, conflicts: 2 }],
+      ['theme', 'design/contrast-pass', {}], ['release', 'release/1.8', {}], ['profile', 'chore/render-profile', {}],
+    ],
+  });
+  support[0] = repo('多工作区分支同步和冲突监测服务', 'chore/refresh-test-index/recheck-repository-state-after-restart', 'test: prioritize branch scan over incidental metadata', {
+    main: { staged: 16 }, age: 70,
+  });
+}
+
+const qa = new URLSearchParams(globalThis.location?.search ?? '').get('qa');
+if (qa === 'empty') snapshot.groups = [];
+if (qa === 'edge') {
+  const longest = 'WorkspaceRepositoryWithoutAnyBreaks'.padEnd(40, 'X');
+  core[0] = repo(longest, 'feature/APP-15516-extremely-long-branch-name-without-any-breaks', 'test: stable table when the narrowest row has the most signals', {
+    main: { unstaged: 17, ahead: 12, behind: 5 }, age: 19,
+    linked: [
+      ['sync-recovery','fix/remote-reconnect',{missing:true,prunable:true}],
+      ['navigation','feat/keyboard-navigation',{untracked:1,conflicts:2}],
+      ['detached','游离 HEAD',{detached:true,upstream:null}],
+      ...['theme','release','profile','sandbox','preview'].map(x => [x,'feature/'+x,{}]),
+    ],
+  });
+  for (let i=1;i<=32;i++) loose.push(repo('stress-repository-'+String(i).padStart(2,'0'),'main','chore: test scrolling without rearranging the list'));
+  snapshot.groups.splice(2,0,{id:'dummy-empty-group',name:'空分组',expanded:true,repos:[]});
+}
+
 export const fixtureAPI = Object.freeze({
-  async snapshot() { return snapshot; },
+  async snapshot(force) { if (force && qa === 'edge') await new Promise(r => setTimeout(r, 220)); return snapshot; },
   async open() { return { ok: false, message: '这是样例预览，不启动本机应用' }; },
 });

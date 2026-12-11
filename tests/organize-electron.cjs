@@ -26,7 +26,7 @@ const {_electron} = require('playwright');
     }, selection);
     await page.getByText('还没有仓库',{exact:true}).waitFor();
     assert.equal(await page.getByRole('group',{name:'视觉版本'}).count(),0);
-    assert.equal(await page.locator('.window[data-ab=i]').count(),1);
+    assert.equal(await page.locator('.window[data-ab=k]').count(),1);
     await invokePicker(home);
     await page.getByRole('button',{name:'添加本地 Git 仓库',exact:true}).click();
     await page.getByText('所选目录不是可读取的 Git 工作树',{exact:true}).waitFor();

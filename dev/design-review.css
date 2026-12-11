@@ -203,12 +203,11 @@
   }
 }
 
-/* I: wide worktree-only review. The status belongs to the name, not the action rail. */
-.tree-near-status { display:none }
+/* I: repository and worktree statuses share a single right-hand column. */
 @media (min-width:971px) {
   .window[data-ab=i] .board-table .ant-table-tbody > tr.worktree-row {
     --tree-indent:26px;
-    grid-template-columns:minmax(255px,1.05fr) minmax(220px,1.2fr) minmax(70px,1.4fr) 72px 132px;
+    grid-template-columns:minmax(255px,1.05fr) minmax(220px,1.2fr) minmax(70px,1.4fr) 170px 132px;
   }
   .window[data-ab=i] .board-table .ant-table-tbody > tr.worktree-row.preview-tree-red {
     background:color-mix(in srgb,var(--review-red-fg) 5%,var(--tree));
@@ -217,16 +216,16 @@
   .window[data-ab=i] .worktree-row.preview-tree-red .tree-node {
     background:color-mix(in srgb,var(--review-red-fg) 5%,var(--tree));
   }
-  .window[data-ab=i] .worktree-row .repo-label:has(.tree-near-status) {
-    grid-template-columns:var(--tree-node-width) minmax(0,auto) minmax(0,max-content);
-    column-gap:8px;
-  }
-  .window[data-ab=i] .worktree-row .tree-near-status { display:block; }
-  .window[data-ab=i] .tree-near-status .badges { justify-content:flex-start; gap:4px; }
-  .window[data-ab=i] .tree-near-status .badge { height:20px; line-height:20px; font-size:11px; }
-  .window[data-ab=i] .tree-near-status .badge i { display:none; }
-  .window[data-ab=i] .worktree-row:is(.preview-tree-red,.preview-tree-orange,.preview-tree-blue) > td:nth-child(4) .badges {
-    display:none;
-  }
+  .window[data-ab=i] .worktree-row > td:nth-child(3) { padding-inline-end:12px; overflow:hidden; }
   .window[data-ab=i] .worktree-row .tree-node .home { color:var(--blue); }
 }
+
+/* The two-line status lane must not leave separate shaded cell patches. */
+.window[data-ab=i] .board-table .ant-table-tbody > tr.repo-row { background:var(--surface); }
+.window[data-ab=i] .board-table .ant-table-tbody > tr.repo-row:hover {
+  background:color-mix(in srgb,var(--surface) 94%,var(--blue));
+}
+.window[data-ab=i] .board-table .ant-table-tbody > tr.repo-row[data-preview-selected] {
+  background:color-mix(in srgb,var(--surface) 88%,var(--blue));
+}
+.window[data-ab=i] .board-table .ant-table-tbody > tr.repo-row > td { background:transparent !important; }

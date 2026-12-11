@@ -85,6 +85,8 @@ button:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
 .details section { border-top:1px solid var(--line); padding-top:12px }
 .details h3 { margin:0 0 7px;font-size:13px }
 .details-path { overflow-wrap:anywhere; color:var(--muted); font:12px ui-monospace,monospace }
+.delete-affected-paths { margin:8px 0 0; padding-inline-start:20px; max-height:140px; overflow:auto; overflow-wrap:anywhere; }
+.delete-affected-paths li + li { margin-block-start:4px; }
 .details-tree { display:flex; gap:8px; justify-content:space-between; border-top:1px solid var(--line); padding:7px 0 }
 .details-tree code { color:var(--muted); text-align:right; overflow-wrap:anywhere; font-size:11px }
 .details .badges { justify-content:flex-start }
@@ -281,3 +283,21 @@ button:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
 .clean-fold-toggle .anticon { font-size:10px }
 .tree-status-actions { display:flex; align-items:center; justify-content:flex-end; gap:4px }
 .tree-status-actions .ant-btn { flex:none; padding-inline:5px }
+
+/* Uncommitted work has a stronger cue than the other amber summaries. */
+:root {
+  --uncommitted-ink:#8f3700; --uncommitted-fill:#ffe0b6; --uncommitted-line:#e2a75f;
+}
+:root[data-theme=dark] {
+  --uncommitted-ink:#ffd28f; --uncommitted-fill:#53300d; --uncommitted-line:#996120;
+}
+.badges .badge.uncommitted {
+  color:var(--uncommitted-ink); background:var(--uncommitted-fill);
+  box-shadow:inset 0 0 0 1px var(--uncommitted-line); font-weight:720;
+}
+.badges .badge.uncommitted i { background:currentColor; width:6px; height:6px }
+
+.uncommitted-line { display:flex; flex:0 0 100%; justify-content:flex-end; min-width:0; }
+.details .uncommitted-line { justify-content:flex-start; }
+.delete-plan { padding:10px 12px; margin:12px 0; border:1px solid var(--line); border-radius:8px; }
+.delete-plan p { margin:6px 0 0; }

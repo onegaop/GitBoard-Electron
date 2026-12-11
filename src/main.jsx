@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Alert, Button, ConfigProvider, Drawer, Dropdown, Empty, Input, Modal, Table, theme } from 'antd';
+import { Alert, Button, ConfigProvider, Drawer, Dropdown, Empty, Input, Modal, Popover, Table, theme } from 'antd';
 import {
   AppstoreOutlined, BranchesOutlined, CheckCircleOutlined, CodeOutlined, DownOutlined,
   WarningOutlined, ExportOutlined, FolderOpenOutlined, FolderFilled, InfoCircleOutlined, MoonOutlined, ReloadOutlined, RightOutlined,
@@ -10,20 +10,22 @@ import 'antd/dist/reset.css';
 import './styles.css';
 import { initialLayout, createGroup, moveItems, materialize, reconcileLayout, previewLayoutKey, localLayoutKey } from '../dev/ab-layout.mjs';
 
-const abPreview = import.meta.env.DEV && import.meta.env.MODE === 'ab';
+const abPreview = import.meta.env.MODE === 'ab';
 if (abPreview) {
   void import('../dev/ab-preview.css');
 }
 const egoPreview = import.meta.env.DEV && import.meta.env.MODE === 'ego';
 const browserPreview = abPreview || egoPreview;
 const canOrganize = abPreview || !browserPreview;
-const layoutKey = abPreview ? previewLayoutKey : localLayoutKey;
+const fixtureCase = abPreview ? new URLSearchParams(location.search).get('qa') : null;
+const layoutKey = abPreview ? previewLayoutKey + '-taste-lab' + (fixtureCase ? ':' + fixtureCase : '') : localLayoutKey;
 if (canOrganize) {
   void import('../dev/design-review.css');
   void import('./organizer.css');
+  void import('./polish.css');
 }
 const api = abPreview ? {
-  async snapshot() { return (await import('../dev/ab-fixture.mjs')).fixtureAPI.snapshot(); },
+  async snapshot(force) { return (await import('../dev/ab-fixture.mjs')).fixtureAPI.snapshot(force); },
   async open() { return { ok: false, message: '这是样例预览，不启动本机应用' }; },
 } : window.gitBoard ?? (egoPreview ? {
   async snapshot(force) {
@@ -39,6 +41,7 @@ const api = abPreview ? {
 } : undefined);
 const number = new Intl.NumberFormat('zh-CN');
 const relative = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' });
+const attentionMatch = r => r.conflicts || r.lost || r.changed || r.remote;
 const filters = [
   { key: 'all', name: '全部仓库', icon: AppstoreOutlined, color: 'neutral', match: () => true },
   { key: 'critical', name: '异常与失联', icon: WarningOutlined, color: 'red', match: r => r.conflicts || r.lost },
@@ -78,25 +81,69 @@ function makeRows(group) {
     if (repo.trees.length > 1) row.children = [...repo.trees].sort((a, b) => treeRank(a) - treeRank(b)).map(w => ({
       ...w, rowKey: repo.id + ':' + w.path, name: w.isMain ? '主工作树' : w.path.split('/').pop() || w.path,
       tree: true, changed: w.staged + w.unstaged + w.untracked, remote: Boolean(w.ahead || w.behind),
-      clean: !w.missing && !w.error && !w.conflicts && !w.staged && !w.unstaged && !w.untracked && !w.ahead && !w.behind,
+      clean: !w.detached && !!w.upstream && !w.missing && !w.error && !w.conflicts && !w.staged && !w.unstaged && !w.untracked && !w.ahead && !w.behind,
       fetchAt: repo.fetchAt, repoId: repo.id,
     }));
     return { ...row, haystack: [row.name, row.path, row.branch, group.name, ...repo.trees.flatMap(w => [w.path, w.branch])].join('\0').toLocaleLowerCase() };
   });
 }
-function Status({ row }) {
+function statusBadge([color, label, detail]) {
+  return <span key={label} className={'badge ' + color} title={detail}>{color !== 'quiet' && color !== 'blue' && <i />}{label}</span>;
+}
+function StatusOverflow({ rowName, chips }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const trigger = useRef(null);
+  function closeOnEscape(e) {
+    if (e.key !== 'Escape' || !open) return;
+    e.stopPropagation();
+    setOpen(false);
+    trigger.current?.focus();
+  }
+  return <div className="lab-compact-badges badges" onKeyDown={closeOnEscape}>
+    {chips.slice(0, 2).map(statusBadge)}
+    <Popover
+      trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen}
+      content={<div id={panelId} className="lab-status-popover" role="region" aria-label={rowName + ' 的全部状态'}>
+        <strong>全部状态</strong><div className="badges">{chips.map(statusBadge)}</div>
+      </div>}
+    >
+      <button type="button" ref={trigger} className="lab-status-more" aria-expanded={open}
+        aria-controls={open ? panelId : undefined} aria-label={'查看另外 ' + (chips.length - 2) + ' 项状态'}>
+        +{chips.length - 2}
+      </button>
+    </Popover>
+  </div>;
+}
+function Status({ row, previewOverflow = false }) {
   const tree = row.tree ? row : row.mainTree;
   const chips = [];
   if (row.lost || row.missing || row.error) chips.push(['red', row.tree ? (row.missing ? '目录失联' : '读取失败') : '失联 ' + row.lost]);
   if (row.conflicts) chips.push(['red', '冲突 ' + row.conflicts]);
-  if (row.changed) chips.push(['orange', '改动 ' + row.changed]);
+  if (row.changed) {
+    const sources = row.tree ? [row] : (row.trees ?? [tree]);
+    const counts = ['staged', 'unstaged', 'untracked'].map(key =>
+      sources.reduce((sum, item) => sum + (item?.[key] || 0), 0));
+    const detail = ['已暂存', '未暂存', '未跟踪']
+      .map((label, i) => counts[i] && label + ' ' + counts[i]).filter(Boolean).join(' · ');
+    chips.push(['orange uncommitted', '未提交 ' + row.changed, detail || undefined]);
+  }
   if (tree.ahead || tree.behind) chips.push(['blue', [tree.ahead ? '↑' + tree.ahead : '', tree.behind ? '↓' + tree.behind : ''].filter(Boolean).join(' ')]);
   else if (!row.tree && row.remote) chips.push(['blue', '附属差异']);
   else if (!chips.length && !tree.missing && !tree.error) {
     if (!tree.upstream) chips.push(['quiet', '无上游']);
     else if (!tree.divergent || !row.fetchAt) chips.push(['quiet', '未获取']);
   }
-  return <div className="badges">{chips.map(([color,label]) => <span key={label} className={'badge ' + color}>{color !== 'quiet' && color !== 'blue' && <i />}{label}</span>)}</div>;
+  const uncommitted = chips.find(([color]) => color === 'orange uncommitted');
+  const others = chips.filter(chip => chip !== uncommitted);
+  const summarize = previewOverflow && chips.length > 2;
+  return <>
+    <div className={'badges' + (summarize ? ' lab-full-badges' : '')}>
+      {uncommitted && <div className="uncommitted-line">{statusBadge(uncommitted)}</div>}
+      {others.map(statusBadge)}
+    </div>
+    {summarize && <StatusOverflow rowName={row.name} chips={chips} />}
+  </>;
 }
 function Branch({ row }) {
   const t = row.tree ? row : row.mainTree;
@@ -110,8 +157,26 @@ function icon(title, Icon, click, disabled = false, hint = '') {
   return <Button type="text" className="icon-button" aria-label={title} title={hint ? `${title}（${hint}）` : title} icon={<Icon />}
     disabled={disabled} onClick={click} />;
 }
+const checkFilter = { key: "unverified", name: "待核实", icon: InfoCircleOutlined, color: "neutral", match: r => !attentionMatch(r) && !r.clean };
+const labFilters = [...filters, checkFilter];
+function LabOverview({ rows, active, onChange, showUnverified }) {
+  const attention = rows.filter(attentionMatch).length;
+  const treeCount = rows.reduce((sum, repo) => sum + repo.trees.length, 0);
+  return <section className="lab-overview" aria-label="工作区概览">
+    <div className="lab-heading"><div><h1>仓库看板</h1><p>{rows.length} 个仓库 <span aria-hidden>·</span> {treeCount} 棵工作树</p></div>
+      <button className="lab-attention" type="button" onClick={() => onChange('attention')} aria-pressed={active === 'attention'}>
+        <strong>{String(attention).padStart(2, '0')}</strong><span>需处理</span><RightOutlined aria-hidden="true" />
+      </button>
+    </div>
+    <nav className="lab-filters" aria-label="仓库状态筛选">
+      {(showUnverified || active === checkFilter.key ? labFilters : filters).map(f => <button key={f.key} type="button" data-tone={f.color} aria-pressed={active === f.key}
+        onClick={() => onChange(f.key)}><f.icon aria-hidden="true"/><span>{f.name}</span><strong>{rows.filter(f.match).length}</strong></button>)}
+    </nav>
+  </section>;
+}
 const MetricStrip = React.memo(function MetricStrip({ rows, active, onChange }) {
   return <section className="metrics" aria-label="仓库状态概览">
+    {['attention', checkFilter.key].includes(active) && <button type="button" className="lab-pinned-filter" aria-pressed="true" onClick={() => onChange('all')}>{active === 'attention' ? '需处理' : '待核实'} · 清除</button>}
     {filters.map(f => {
       const count = rows.filter(f.match).length;
       return <button key={f.key} className={'metric ' + f.color + (active === f.key ? ' active' : '')} type="button"
@@ -129,7 +194,7 @@ function WorktreeExpandIcon({ expanded, expandable, record, onClick }) {
   const title = (expanded ? '收起 ' : '展开 ') + (record.treeCount ?? record.children.length) + ' 个工作树';
   return <button type="button" className="repo-toggle" aria-expanded={expanded}
     aria-label={title} title={title} onClick={onClick}>
-    {expanded ? <DownOutlined /> : <RightOutlined />}
+    <RightOutlined className="disclosure-glyph" style={{ transform: expanded ? 'rotate(90deg)' : undefined }} />
   </button>;
 }
 const treeComponents = { ExpandIcon: WorktreeExpandIcon };
@@ -141,12 +206,10 @@ function deletionBlock(tree) {
   if (tree.error || tree.missing) return '无法确认目录缺失';
   if (tree.detached) return '游离 HEAD（目录存在），不可删除';
   if (tree.conflicts || tree.changed) return '存在本地改动';
-  if (tree.ahead) return '有未推送提交';
-  if (!tree.upstream) return '无上游，无法核验是否已推送';
   return null;
 }
 
-const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, showDetails, openExternal, terminalName, checkedAt, onDelete, organizer }) {
+const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, showDetails, openExternal, terminalName, checkedAt, onDelete, organizer, polished, entryRowId }) {
   const [expanded, setExpanded] = useState(() => organizer ? [...organizer.expanded.current] : []);
   const [shownClean, setShownClean] = useState(() => new Set(organizer?.clean.current));
   const cleanMemory = organizer?.clean;
@@ -191,7 +254,6 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
           title={organizer.enabled ? '拖动排序；⌘ 点击可多选' : '清除筛选后可拖动排序'} draggable={organizer.enabled}
           onDragStart={e => organizer.start(e, 'r:' + r.id)} onDragEnd={organizer.end}><HolderOutlined aria-hidden="true" /></span>}
         <span className="row-name" title={r.name}>{r.name}</span>
-        {canOrganize && r.tree && statusColor(r) !== 'none' && <span className="tree-near-status"><Status row={r} /></span>}
         {!r.tree && r.children && <span className="tree-count" title={r.trees.length + ' 个工作树'}>{r.trees.length} 树</span>}
       </span>,
     },
@@ -199,10 +261,10 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
     { title: '最近提交 / 路径', key: 'commit', className: 'commit-col', shouldCellUpdate: (r, p) => r !== p, render: (_, r) =>
       r.cleanFold ? null : r.tree ? <span className="path" title={r.path}>{shortPath(r.path)}</span>
         : <span className="commit"><span title={r.commit.subject}>{r.commit.subject || '—'}</span><time>{time(r.commit.date, checkedAt)}</time></span> },
-    { title: '状态', key: 'status', width: 168, align: 'right', shouldCellUpdate: (r, p) => r !== p, render: (_, r) => r.cleanFold ? null : !r.tree || r.isMain || egoPreview ? <Status row={r} /> :
+    { title: '状态', key: 'status', width: 168, align: 'right', shouldCellUpdate: (r, p) => r !== p, render: (_, r) => r.cleanFold ? null : !r.tree || r.isMain || egoPreview ? <Status row={r} previewOverflow={!r.tree} /> :
       <div className="tree-status-actions"><Status row={r} />
-        {deletionBlock(r) ? (r.ahead && !r.missing ? <span className="badge quiet" title={deletionBlock(r)}>未推送</span> : null)
-          : <Button type="text" size="small" danger aria-label={'删除工作树：' + r.name}
+        {r.ahead > 0 && !r.missing && <span className="badge quiet" title="未推送的提交会保留在本地分支">未推送</span>}
+        {!deletionBlock(r) && <Button type="text" size="small" danger aria-label={'删除工作树：' + r.name}
               disabled={abPreview} title={abPreview ? '样例预览，不会删除工作树' : undefined}
               onClick={() => onDelete(r)}>删除</Button>}
       </div> },
@@ -248,7 +310,7 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
   }, [expanded]);
   const attention = group.repos.filter(r => r.lost || r.conflicts || r.changed || r.remote).length;
   const critical = group.repos.filter(r => r.lost || r.conflicts).length;
-  return <section className={group.loose ? "group loose" : "group"} aria-label={group.loose ? undefined : group.name}>
+  return <section className={group.loose ? "group loose" : "group"} aria-label={group.loose && !polished ? undefined : group.name}>
     {!group.loose && <div className={organizer ? 'preview-group-heading' : undefined} {...(organizer?.target('g:' + group.id, true) ?? {})}>
     <button className="group-heading" type="button" aria-expanded={opened} onClick={() => toggleGroup(group.id)}>
       {opened ? <DownOutlined className="group-chevron" /> : <RightOutlined className="group-chevron" />}
@@ -261,15 +323,54 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
       title={organizer.enabled ? '拖动分组排序' : '清除筛选后可拖动排序'} draggable={organizer.enabled}
       onDragStart={e => organizer.start(e, 'g:' + group.id)} onDragEnd={organizer.end}><HolderOutlined aria-hidden="true" /></span>}
     </div>}
-    {(group.loose || opened) && <div className={group.loose ? "loose-list" : "island"}>
+    {group.loose && polished && <div className="preview-group-heading">
+      <div className="group-heading loose-heading" role="heading" aria-level={2}>
+        <span className="group-chevron" aria-hidden="true" /><FolderFilled className="group-icon loose-icon" aria-hidden="true" />
+        <strong>未分组</strong><span className="count">{group.repos.length}</span>
+        {!!critical && <span className="badge red">{critical} 异常</span>}
+        {attention > critical && <span className="badge orange">{attention - critical} 需处理</span>}
+      </div>
+    </div>}
+    {(group.loose || opened) && <div className={group.loose && !polished ? "loose-list" : "island"}>
       <Table rowKey="rowKey" tableLayout="fixed" columns={columns} dataSource={dataSource}
         rowClassName={r => r.cleanFold ? 'worktree-row clean-fold-row' : r.tree ? 'worktree-row' + (canOrganize && statusColor(r) !== 'none' ? ' preview-tree-' + statusColor(r) : '') : 'repo-row' } showHeader={false} pagination={false}
         onRow={r => ({
           ...(!r.tree && organizer ? {
             ...organizer.target('r:' + r.id),
             'data-preview-selected': organizer.selected.has('r:' + r.id) || undefined,
+            ...(polished ? {
+              tabIndex: r.rowKey === entryRowId ? 0 : -1,
+              onFocus: e => {
+                if (e.target !== e.currentTarget) return;
+                const prior = e.currentTarget.closest('.scroll-board')?.querySelector('.repo-row[tabindex="0"]');
+                if (prior && prior !== e.currentTarget) prior.tabIndex = -1;
+                e.currentTarget.tabIndex = 0;
+              },
+              onKeyDown: e => {
+                if (e.target !== e.currentTarget || e.isComposing) return;
+                const row = e.currentTarget;
+                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                  const repos = Array.from(row.closest('.scroll-board').querySelectorAll('.repo-row'));
+                  const next = repos[repos.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)];
+                  e.preventDefault();
+                  next?.focus({ preventScroll:true });
+                  next?.scrollIntoView({ block:'nearest', inline:'nearest' });
+                } else if (['ArrowRight', 'ArrowLeft', ' '].includes(e.key)) {
+                  const disclosure = row.querySelector('.repo-toggle');
+                  if (!disclosure) return;
+                  e.preventDefault();
+                  const isOpen = disclosure.getAttribute('aria-expanded') === 'true';
+                  if (e.key === ' ' || (e.key === 'ArrowRight' && !isOpen) || (e.key === 'ArrowLeft' && isOpen)) disclosure.click();
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  showDetails(r);
+                }
+              },
+            } : {}),
             onClick: e => {
-              if ((e.metaKey || e.ctrlKey) && !e.target.closest?.('button,a,input,[role="button"]')) organizer.select('r:' + r.id);
+              if (e.target.closest?.('button,a,input,[role="button"],[draggable="true"]')) return;
+              if (e.metaKey || e.ctrlKey) organizer.select('r:' + r.id);
+              if (polished) e.currentTarget.focus({ preventScroll:true });
             },
           } : null),
           'data-default-tree-rows': r.defaultTreeRows ?? r.children?.length,
@@ -291,16 +392,16 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
 
 function App() {
   const [visual, setVisual] = useState(() => {
-    if (!abPreview) return canOrganize ? 'i' : 'a';
+    if (!abPreview) return canOrganize ? 'k' : 'a';
     const requested = new URLSearchParams(location.search).get('variant');
-    if (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].includes(requested)) return requested;
-    return matchMedia('(min-width:971px)').matches ? 'i' : 'a';
+    if (requested && /^[a-k]$/.test(requested)) return requested;
+    return 'k';
   });
   const previewBoard = useRef(null);
   const anchor = useRef(null);
   function chooseVisual(next) {
     const scroll = previewBoard.current;
-    if (scroll && next !== visual && (['g', 'h', 'i'].includes(next) || ['g', 'h', 'i'].includes(visual))) {
+    if (scroll && next !== visual && (['g', 'h', 'i', 'j', 'k'].includes(next) || ['g', 'h', 'i', 'j', 'k'].includes(visual))) {
       const top = scroll.getBoundingClientRect().top;
       const first = [...scroll.querySelectorAll('tr[data-row-key]')].find(row => row.getBoundingClientRect().bottom > top);
       anchor.current = { key: first?.dataset.rowKey, offset: (first?.getBoundingClientRect().top ?? top) - top,
@@ -347,24 +448,57 @@ function App() {
   const [manualFetchConfirm, setManualFetchConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
+  const [deleteError, setDeleteError] = useState(null);
+  const [deletePlan, setDeletePlan] = useState(null);
+  const [inspectingDelete, setInspectingDelete] = useState(false);
+  const [planRevision, setPlanRevision] = useState(0);
   const requestDelete = useCallback(tree => {
-    setDeleteError('');
+    setDeleteError(null);
+    setDeletePlan(null);
     setDeleteTarget(tree);
   }, []);
+  useEffect(() => {
+    if (!deleteTarget) return;
+    let cancelled = false;
+    setInspectingDelete(true);
+    api.inspectWorktreeRemoval(deleteTarget.repoId, deleteTarget.path, deleteTarget.missing)
+      .then(result => {
+        if (cancelled) return;
+        if (result.ok && result.plan?.token) setDeletePlan(result.plan);
+        else setDeleteError(result.ok ? { message: '无法读取完整删除清单，未删除。' } : result);
+      })
+      .catch(() => {
+        if (!cancelled) setDeleteError({ message: '无法读取删除清单，未删除。' });
+      })
+      .finally(() => { if (!cancelled) setInspectingDelete(false); });
+    return () => { cancelled = true; };
+  }, [deleteTarget, planRevision]);
+  const inspectAgain = () => {
+    setDeleteError(null);
+    setDeletePlan(null);
+    setPlanRevision(current => current + 1);
+  };
   const deleteWorktree = async () => {
-    if (!deleteTarget || deleting) return;
+    if (!deleteTarget || !deletePlan || inspectingDelete || deleting) return;
     setDeleting(true);
-    setDeleteError('');
+    setDeleteError(null);
     try {
-      const result = await api.removeWorktree(deleteTarget.repoId, deleteTarget.path, deleteTarget.missing);
-      if (!result.ok) { setDeleteError(result.message); return; }
+      const result = await api.removeWorktree(deleteTarget.repoId, deleteTarget.path, deleteTarget.missing, deletePlan.token);
+      if (!result.ok) {
+        setDeleteError(result);
+        setDeletePlan(null);
+        if (result.planChanged) setPlanRevision(current => current + 1);
+        return;
+      }
       if (result.data) setBoard(result.data);
       else await refresh(true);
       setDeleteTarget(null);
+      setDeletePlan(null);
       setNotice({ message: result.message });
-    } catch { setDeleteError('无法确认删除结果，请刷新后检查工作树。'); }
-    finally { setDeleting(false); }
+    } catch {
+      setDeletePlan(null);
+      setDeleteError({ message: '无法确认删除结果，请刷新后检查工作树。' });
+    } finally { setDeleting(false); }
   };
   const remoteAuto = board?.remote?.auto === true;
   const remoteInterval = board?.remote?.intervalMinutes ?? 15;
@@ -447,6 +581,7 @@ function App() {
   }, [dark]);
   useEffect(() => {
     function onKey(e) {
+      if (e.defaultPrevented || e.isComposing) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         search.current?.focus({ cursor: 'all' });
@@ -559,10 +694,11 @@ function App() {
   const allRows = useMemo(() => groups.flatMap(g => g.repos), [groups]);
   const visible = useMemo(() => {
     if (status === 'all' && !term) return groups;
-    const f = filters.find(f => f.key === status) ?? filters[0];
+    const f = status === 'attention' ? { match: r => r.conflicts || r.lost || r.changed || r.remote } : (labFilters.find(f => f.key === status) ?? filters[0]);
     return groups.map(g => ({ ...g, repos: g.repos.filter(r => f.match(r) && (!term || r.haystack.includes(term))) }))
       .filter(g => g.repos.length);
   }, [groups, status, term]);
+  const entryRowId = visible.find(g => (g.loose || !closed.has(g.id)) && g.repos.length)?.repos[0]?.rowKey;
   const toggle = useCallback(id => setClosed(old => { const next = new Set(old); next.has(id) ? next.delete(id) : next.add(id); return next; }), []);
   const tokens = useMemo(() => ({
     algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
@@ -579,17 +715,17 @@ function App() {
         <div className="window-title">GitBoard</div>
         {abPreview && <div className="ab-switch" role="group" aria-label="视觉版本">
           {[
-            ['a', '当前'], ['b', '已弃'], ['c', '一审稿'], ['d', '二审稿'], ['e', '列表稿'], ['f', '工具组'], ['g', '双层行'], ['h', '宽窗'], ['i', '工作树'],
+            ['a', '现版'], ['b', '减法'], ['c', ''], ['d', ''], ['e', ''], ['f', ''], ['g', ''], ['h', ''], ['i', '对照'], ['j', '对位'], ['k', '精读'],
           ].map(([key, label]) => <button key={key} type="button" aria-pressed={visual === key}
-              aria-label={key.toUpperCase() + ' ' + label} title={key.toUpperCase() + ' ' + label}
+              aria-label={[key.toUpperCase(), label].filter(Boolean).join(' ')} title={[key.toUpperCase(), label].filter(Boolean).join(' ')}
               onClick={() => chooseVisual(key)}>
-              {key.toUpperCase()}<span className="ab-variant-label"> {label}</span>
+              {key.toUpperCase()}{label && <span className="ab-variant-label"> {label}</span>}
             </button>)}
         </div>}
         <div className="window-tools">
           <Input ref={search} aria-label="搜索仓库、分组、路径或分支" className="search" prefix={<SearchOutlined />} suffix={<kbd>⌘ F</kbd>}
             placeholder="搜索仓库、分组或分支" value={query} allowClear onChange={e => setQuery(e.target.value)} />
-          <Button icon={<ReloadOutlined />} loading={busy} onClick={() => void refresh()} aria-label="刷新本地">刷新本地</Button>
+          <Button className="local-refresh" icon={<ReloadOutlined />} loading={busy} onClick={() => void refresh()} aria-label="刷新本地">刷新本地</Button>
           {abPreview && !!board && <Button className="remote-mode" disabled title="样例预览不获取远端">
             <span>远端获取</span><span className="remote-mode-value">手动</span><DownOutlined aria-hidden="true" />
           </Button>}
@@ -619,7 +755,7 @@ function App() {
         </div>
       </header>
       <div className="overview">
-        <MetricStrip rows={allRows} active={status} onChange={setStatus} />
+        {visual === 'j' || visual === 'k' ? <LabOverview rows={allRows} active={status} onChange={setStatus} showUnverified={visual === 'k'} /> : <MetricStrip rows={allRows} active={status} onChange={setStatus} />}
       </div>
       <div className="scroll-board" ref={canOrganize ? previewBoard : undefined} aria-label="Git 仓库清单">
         {error && <Alert type="error" showIcon title={error} action={<Button size="small" onClick={() => void refresh()}>重试</Button>} />}
@@ -627,10 +763,10 @@ function App() {
         {!!board && !allRows.length && !browserPreview && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有仓库">
           <Button type="primary" onClick={() => void addRepository()}>添加本地 Git 仓库</Button>
         </Empty>}
-        {!!board && !visible.length && (browserPreview || !!allRows.length) && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有符合当前条件的仓库">
-          <Button onClick={() => { setStatus('all'); setQuery(''); }}>清除筛选</Button>
+        {!!board && !visible.length && (browserPreview || !!allRows.length) && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={allRows.length ? '没有符合当前条件的仓库' : '还没有仓库'}>
+          {!!allRows.length && <Button onClick={() => { setStatus('all'); setQuery(''); }}>清除筛选</Button>}
         </Empty>}
-        {visible.map(g => <GroupTable key={g.id} group={g} opened={!closed.has(g.id)} toggleGroup={toggle} showDetails={setSelected} openExternal={openExternal} terminalName={terminalName} checkedAt={board.checkedAt} onDelete={requestDelete} organizer={organizer} />)}
+        {visible.map(g => <GroupTable key={g.id} group={g} opened={!closed.has(g.id)} toggleGroup={toggle} showDetails={setSelected} openExternal={openExternal} terminalName={terminalName} checkedAt={board.checkedAt} onDelete={requestDelete} organizer={organizer} polished={visual === 'k'} entryRowId={entryRowId} />)}
       </div>
       <footer className="footer">
         <span>{board ? '上次检查 ' + new Date(board.checkedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '尚未检查'}</span>
@@ -658,14 +794,34 @@ function App() {
         只执行 Fetch，更新远端引用，不合并提交、不切换分支。
       </Modal>
       <Modal open={!!deleteTarget} title={deleteTarget?.missing ? '删除失联的工作树？' : '删除工作树？'}
-        confirmLoading={deleting} okButtonProps={{ danger: true }}
+        confirmLoading={deleting} okButtonProps={{ danger: true, disabled: !deletePlan || inspectingDelete }}
         okText="删除工作树" cancelText="取消" closable={!deleting} mask={{ closable: !deleting }} keyboard={!deleting}
         onCancel={() => { if (!deleting) setDeleteTarget(null); }} onOk={() => void deleteWorktree()}>
         {deleteTarget && <><p className="details-path">{deleteTarget.path}</p>
           <p>{deleteTarget.missing
             ? '确认目录确实不存在后，只清理这一条 Git 工作树登记，不会删除分支或其他工作树。'
-            : 'Git 会先检查文件和远端分支。通过后删除这个工作目录及其登记，保留分支。'}</p>
-          {deleteError && <Alert type="error" showIcon title={deleteError} />}</>}
+            : '删除整个工作目录及其 Git 登记。保留本地分支和所有已提交的改动，不检查远端。'}</p>
+          {inspectingDelete && <p role="status">正在读取删除清单…</p>}
+          {deletePlan && !deleteTarget.missing && <section className="delete-plan" aria-label="删除清单">
+            <strong>也会一起删除的本地内容</strong>
+            {deletePlan.items.length ? <>
+              <p>以下内容没有保存在 Git 中。目录包括里面的所有文件；链接只移除链接本身。</p>
+              <ul className="delete-affected-paths" aria-label="随工作树删除的路径">
+                {deletePlan.items.map(({ path, kind }, index) => <li key={index}>
+                  <code>{path}</code> <span className="muted">{kind === 'link' ? '（链接）' : kind === 'directory' ? '（整个目录）' : '（文件）'}</span>
+                </li>)}
+              </ul>
+            </> : <p>没有被 Git 忽略的额外文件或目录。</p>}
+          </section>}
+          {deleteError && <Alert type={deleteError.planChanged ? 'warning' : 'error'} showIcon
+            title={deleteError.dirty ? '未删除：' + deleteError.message : deleteError.message}
+            description={deleteError.dirty && <>
+              <p>先处理未提交的内容，再重新检查。</p>
+              {deleteError.dirty.paths?.length > 0 && <ul className="delete-affected-paths" aria-label="阻止删除的路径">
+                {deleteError.dirty.paths.map((path, index) => <li key={index}><code>{path}</code></li>)}
+              </ul>}
+            </>}
+            action={!deletePlan && !inspectingDelete && <Button size="small" onClick={inspectAgain}>重新检查</Button>} />}</>}
       </Modal>
       <Drawer title={selected?.name ?? '详细信息'} open={!!selected} onClose={() => setSelected(null)} size={360}>
         {selected && <div className="details">

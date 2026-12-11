@@ -5,7 +5,8 @@ contextBridge.exposeInMainWorld('gitBoard', Object.freeze({
   snapshot: (force = false) => ipcRenderer.invoke('board:snapshot', force === true),
   open: (path, action, terminal) => ipcRenderer.invoke('board:open', path, action, terminal),
   setRemoteMode: auto => ipcRenderer.invoke('board:remote-mode', auto),
-  removeWorktree: (repoId, path, missing) => ipcRenderer.invoke('board:remove-worktree', repoId, path, missing),
+  inspectWorktreeRemoval: (repoId, path, missing) => ipcRenderer.invoke('board:inspect-worktree-removal', repoId, path, missing),
+  removeWorktree: (repoId, path, missing, token) => ipcRenderer.invoke('board:remove-worktree', repoId, path, missing, token),
   fetchRemote: () => ipcRenderer.invoke('board:fetch'),
   onRemoteResult: callback => {
     const listener = (_event, data) => callback(data);

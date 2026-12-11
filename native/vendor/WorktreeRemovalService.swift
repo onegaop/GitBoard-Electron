@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -11,13 +12,12 @@ enum WorktreeRemovalService {
         case detached
         case detachedHistoryUnverified
         case detachedRecoveryFailed
-        case dirty(tracked: Int, untracked: Int, ignored: Int)
-        case noTrackingRemote
+        case dirty(tracked: Int, untracked: Int, ignored: Int, paths: [String] = [])
         case unavailable
         case locked
-        case unpublished
-        case remoteUnverified
         case gitRefused
+        case planChanged
+        case planTooLarge
 
         var label: String {
             switch self {
@@ -29,15 +29,14 @@ enum WorktreeRemovalService {
             case .detached: "游离 HEAD（目录存在），不可删除"
             case .detachedHistoryUnverified: "无法核验工作树的本地历史"
             case .detachedRecoveryFailed: "无法保留工作树的本地提交，未清理"
-            case let .dirty(tracked, untracked, ignored):
+            case let .dirty(tracked, untracked, ignored, _):
                 [(tracked, "项改动"), (untracked, "项未跟踪"), (ignored, "项被忽略")]
                     .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: " · ")
-            case .noTrackingRemote: "未配置可核验的唯一远端"
             case .unavailable: "工作树失联或已变化"
             case .locked: "工作树已锁定"
-            case .unpublished: "分支未推送或有未推送提交"
-            case .remoteUnverified: "无法确认分支已推送"
             case .gitRefused: "Git 拒绝删除"
+            case .planChanged: "内容有变化，未删除。请核对更新后的清单。"
+            case .planTooLarge: "本地项目太多，无法完整列出，未删除"
             }
         }
     }
@@ -64,23 +63,48 @@ enum WorktreeRemovalService {
         let commits: Set<String>
     }
 
-    private struct ConfiguredRemote: Equatable {
-        let name: String
-        let url: String
+    private enum RetainedHistory: Equatable {
+        case localBranch
+        case stale(StaleHistory)
     }
 
-    private enum Publication: Equatable {
-        case branch(ConfiguredRemote, ref: String)
-        case stale(StaleHistory)
+    struct RemovalItem: Codable, Equatable {
+        let path: String
+        let kind: String
+    }
+
+    struct RemovalPlan: Codable {
+        let token: String
+        let items: [RemovalItem]
+    }
+
+    private struct ReviewedItem: Equatable {
+        let item: RemovalItem
+        let stamp: String
     }
 
     private struct VerifiedTarget: Equatable {
         let tree: RegisteredTree
-        let publication: Publication
+        let history: RetainedHistory
         let primaryPath: String
         let staleRecord: Record?
+        let ignored: [ReviewedItem]
+        let checkoutStamp: String
 
-        var readPath: String { staleRecord == nil ? tree.path : primaryPath }
+        var plan: RemovalPlan {
+            var fields = [tree.path, tree.commit, tree.branch, checkoutStamp]
+            if let record = staleRecord {
+                fields += [record.path, "\(record.device):\(record.inode)"]
+            }
+            if case let .stale(history) = history {
+                fields += [history.headLog?.base64EncodedString() ?? "", history.previousHead?.base64EncodedString() ?? ""]
+            }
+            fields += ignored.flatMap { [$0.item.path, $0.item.kind, $0.stamp] }
+            let data = Data(fields.joined(separator: "\0").utf8)
+            return RemovalPlan(token: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
+                               items: ignored.map(\.item))
+        }
+
         var permission: State { staleRecord == nil ? .eligible : .staleRecordEligible }
     }
 
@@ -98,38 +122,30 @@ enum WorktreeRemovalService {
     // Serializes proof-and-remove sequences so two views cannot remove concurrently.
     private static let lock = NSLock()
 
-    static func inspect(repo: String, worktree: String) -> State {
+    static func inspect(repo: String, worktree: String, staleOnly: Bool) -> (State, RemovalPlan?) {
         do {
             let target = try verifyLocal(repo: repo, worktree: worktree)
-            return try verifyPublished(target)
+            guard (target.staleRecord != nil) == staleOnly else { return (.unavailable, nil) }
+            return (target.permission, target.plan)
         } catch Refusal.state(let state) {
-            return state
+            return (state, nil)
         } catch {
-            return .unavailable
+            return (.unavailable, nil)
         }
     }
 
-    static func remove(repo: String, worktree: String) -> State {
-        remove(repo: repo, worktree: worktree, staleOnly: false)
-    }
-
-    static func removeStaleRecord(repo: String, worktree: String) -> State {
-        remove(repo: repo, worktree: worktree, staleOnly: true)
-    }
-
-    private static func remove(repo: String, worktree: String, staleOnly: Bool) -> State {
+    static func remove(repo: String, worktree: String, staleOnly: Bool, token: String) -> State {
         lock.lock()
         defer { lock.unlock() }
         do {
             let checked = try verifyLocal(repo: repo, worktree: worktree)
             guard (checked.staleRecord != nil) == staleOnly else { return .unavailable }
-            let published = try verifyPublished(checked)
-            guard published == checked.permission else { return published }
-            // Refuse if the path, HEAD, branch or upstream changed while checking the remote.
+            guard checked.plan.token == token else { return .planChanged }
+            // Recheck the directory, HEAD, index and named branch before removing the worktree.
             let current = try verifyLocal(repo: repo, worktree: worktree)
-            guard checked == current else { return .unavailable }
+            guard checked == current else { return .planChanged }
             if let record = current.staleRecord {
-                if case let .stale(history) = current.publication {
+                if case let .stale(history) = current.history {
                     // The worktree reflog can be the last reference to unpublished commits,
                     // regardless of whether the last HEAD was attached or detached.
                     guard (try? preserveStaleCommits(history, at: current.primaryPath)) == true else {
@@ -172,8 +188,8 @@ enum WorktreeRemovalService {
             }
             // This removes only a registration for a provably absent directory.
             // Worktree publication is unrelated: no branch, ref or checkout is being deleted.
-            return VerifiedTarget(tree: tree, publication: .stale(history),
-                                  primaryPath: primary, staleRecord: record)
+            return VerifiedTarget(tree: tree, history: .stale(history),
+                                  primaryPath: primary, staleRecord: record, ignored: [], checkoutStamp: "")
         }
         guard !tree.detached, tree.branch.hasPrefix("refs/heads/") else {
             throw Refusal.state(.detached)
@@ -195,83 +211,60 @@ enum WorktreeRemovalService {
         else { throw Refusal.state(.unavailable) }
         let status = try git(tree.path, ["status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all", "--ignore-submodules=none"])
         guard status.succeeded else { throw Refusal.state(.unavailable) }
+        var ignored: [ReviewedItem] = []
         if !status.output.isEmpty {
-            var tracked = 0, untracked = 0, ignored = 0
+            var tracked = 0, untracked = 0
+            var paths: [String] = []
             var records = status.output.split(separator: 0).makeIterator()
             while let record = records.next() {
                 let code = Array(record.prefix(2))
                 guard code.count == 2, record.count > 3, record.dropFirst(2).first == 32 else {
                     throw Refusal.state(.unavailable)
                 }
-                if code == [33, 33] { ignored += 1 }
-                else if code == [63, 63] { untracked += 1 }
+                let entry = record.dropFirst(3)
+                if code == [33, 33] {
+                    guard ignored.count < 256, entry.count <= 1024,
+                          let name = String(bytes: entry, encoding: .utf8) else {
+                        throw Refusal.state(.planTooLarge)
+                    }
+                    ignored.append(try reviewedIgnoredItem(name, at: tree.path))
+                    continue
+                }
+                if paths.count < 12 { paths.append(String(decoding: entry.prefix(1024), as: UTF8.self)) }
+                if code == [63, 63] { untracked += 1 }
                 else {
                     tracked += 1
                     // In porcelain -z a rename/copy has a second, NUL-delimited source path.
                     if code.contains(82) || code.contains(67) { _ = records.next() }
                 }
             }
-            throw Refusal.state(.dirty(tracked: tracked, untracked: untracked, ignored: ignored))
+            if tracked + untracked > 0 {
+                throw Refusal.state(.dirty(tracked: tracked, untracked: untracked, ignored: 0, paths: paths))
+            }
         }
 
-        return try verifyTracking(tree, primaryPath: trees[0].path, record: nil)
+        var info = stat()
+        guard lstat(tree.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+            throw Refusal.state(.unavailable)
+        }
+        return VerifiedTarget(tree: tree, history: .localBranch,
+                              primaryPath: trees[0].path, staleRecord: nil,
+                              ignored: ignored.sorted { $0.item.path < $1.item.path },
+                              checkoutStamp: "\(info.st_dev):\(info.st_ino)")
     }
 
-    private static func verifyTracking(_ tree: RegisteredTree, primaryPath: String, record: Record?) throws -> VerifiedTarget {
-        let readPath = record == nil ? tree.path : primaryPath
-        let tracking = try git(readPath, ["for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)", "--", tree.branch])
-        guard tracking.succeeded else { throw Refusal.state(.remoteUnverified) }
-        let parts = tracking.text.trimmingCharacters(in: .newlines).split(separator: "\0", omittingEmptySubsequences: false)
-        guard parts.count == 2 else { throw Refusal.state(.remoteUnverified) }
-        let remote: String
-        if parts[0].isEmpty && parts[1].isEmpty {
-            // No configured upstream is not proof that this branch was never pushed.
-            // Only probe the identical branch name on a single configured remote, never guess.
-            let remotes = try git(readPath, ["remote"])
-            guard remotes.succeeded else { throw Refusal.state(.remoteUnverified) }
-            let names = remotes.text.split(separator: "\n")
-            guard names.count == 1 else { throw Refusal.state(.noTrackingRemote) }
-            remote = String(names[0])
-        } else {
-            guard !parts[0].isEmpty, !parts[1].isEmpty else { throw Refusal.state(.remoteUnverified) }
-            remote = String(parts[0])
+    private static func reviewedIgnoredItem(_ entry: String, at path: String) throws -> ReviewedItem {
+        let relative = entry.hasSuffix("/") ? String(entry.dropLast()) : entry
+        let components = relative.split(separator: "/", omittingEmptySubsequences: false)
+        guard !components.isEmpty, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+            throw Refusal.state(.unavailable)
         }
-        let configured = try configuredRemote(remote, at: readPath)
-        return VerifiedTarget(tree: tree, publication: .branch(configured, ref: tree.branch),
-                              primaryPath: primaryPath, staleRecord: record)
-    }
-
-    private static func configuredRemote(_ name: String, at path: String) throws -> ConfiguredRemote {
-        guard !name.isEmpty, name != ".", !name.hasPrefix("-") else {
-            throw Refusal.state(.remoteUnverified)
-        }
-        // ls-remote interprets a missing remote name as a URL or a local path.
-        let result = try git(path, ["remote", "get-url", name])
-        let url = result.text.trimmingCharacters(in: .newlines)
-        guard result.succeeded, !url.isEmpty else { throw Refusal.state(.remoteUnverified) }
-        return ConfiguredRemote(name: name, url: url)
-    }
-
-    private static func verifyPublished(_ target: VerifiedTarget) throws -> State {
-        guard case let .branch(remote, ref) = target.publication else {
-            if case .stale = target.publication { return target.permission }
-            return .unavailable
-        }
-        let result = try git(target.readPath, ["ls-remote", "--exit-code", "--refs", "--", remote.name, ref], timeout: 12)
-        if result.code == 2 { return .unpublished }
-        guard result.succeeded else { return .remoteUnverified }
-        let lines = result.text.split(separator: "\n")
-        guard lines.count == 1 else { return .remoteUnverified }
-        let remoteLine = lines[0].split(separator: "\t", omittingEmptySubsequences: false)
-        guard remoteLine.count == 2, remoteLine[1] == ref, validObjectID(String(remoteLine[0])) else {
-            return .remoteUnverified
-        }
-        let remoteCommit = String(remoteLine[0])
-        if remoteCommit == target.tree.commit { return target.permission }
-        // Never fetch implicitly. If the live head is not locally present we cannot prove reachability.
-        let ancestry = try git(target.readPath, ["merge-base", "--is-ancestor", target.tree.commit, remoteCommit])
-        if ancestry.succeeded { return target.permission }
-        return ancestry.code == 1 ? .unpublished : .remoteUnverified
+        var info = stat()
+        guard lstat(path + "/" + relative, &info) == 0 else { throw Refusal.state(.planChanged) }
+        let mode = info.st_mode & S_IFMT
+        let kind = mode == S_IFLNK ? "link" : mode == S_IFDIR ? "directory" : "file"
+        let stamp = "\(info.st_dev):\(info.st_ino):\(info.st_size):\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec)"
+        return ReviewedItem(item: RemovalItem(path: entry, kind: kind), stamp: stamp)
     }
 
     private static func hasAllStaleCommits(_ history: StaleHistory, at path: String) throws -> Bool {
@@ -504,7 +497,7 @@ enum WorktreeRemovalService {
     }
 
     private static func staleHistoryUnchanged(_ target: VerifiedTarget, at path: String) -> Bool {
-        guard case let .stale(history) = target.publication else { return true }
+        guard case let .stale(history) = target.history else { return true }
         return (try? readStaleHistory(recordPath: path, tree: target.tree)) == history
     }
 
@@ -590,7 +583,7 @@ enum WorktreeRemovalService {
         guard finished.wait(timeout: .now() + timeout) == .success else {
             if process.isRunning { process.terminate() }
             // Never present a timed-out mutation as successful.
-            throw Refusal.state(args.first == "ls-remote" ? .remoteUnverified : .unavailable)
+            throw Refusal.state(.unavailable)
         }
         return GitResult(code: process.terminationStatus, output: try Data(contentsOf: output))
     }

@@ -154,11 +154,12 @@ ipcMain.handle('board:fetch', event => {
   return triggerRemoteFetch();
 });
 let removalInFlight = false;
-ipcMain.handle('board:remove-worktree', async (event, repoId, target, missing) => {
+async function runWorktreeRemoval(event, repoId, target, missing, inspecting, token) {
   if (!validSender(event)) throw new Error('Unknown frame');
   if (removalInFlight) return { ok: false, message: '另一条工作树正在删除，请稍候' };
-  if (typeof repoId !== 'string' || typeof target !== 'string' || !path.isAbsolute(target) || typeof missing !== 'boolean') {
-    return { ok: false, message: '无效的工作树' };
+  if (typeof repoId !== 'string' || typeof target !== 'string' || !path.isAbsolute(target) || typeof missing !== 'boolean' ||
+      (!inspecting && (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)))) {
+    return { ok: false, message: '无效的工作树或删除清单' };
   }
   removalInFlight = true;
   try {
@@ -169,23 +170,29 @@ ipcMain.handle('board:remove-worktree', async (event, repoId, target, missing) =
       return { ok: false, message: '工作树已变化或不是可删除的附属工作树，请刷新再试' };
     }
     const helper = path.join(app.isPackaged ? process.resourcesPath : path.dirname(entry), 'gitboard-remove-worktree');
+    const action = (inspecting ? 'inspect' : 'remove') + (missing ? '-missing' : '');
+    const args = [action, repo.path, tree.path, ...(inspecting ? [] : [token])];
     const result = await new Promise((resolve, reject) => {
-      execFile(helper, [missing ? 'remove-missing' : 'remove', repo.path, tree.path],
-        { maxBuffer: 64 * 1024, env: { ...process.env, GIT_ALLOW_PROTOCOL: 'http:https:ssh:git:file' } },
+      execFile(helper, args, { maxBuffer: 2 * 1024 * 1024 },
         (error, stdout) => {
           if (error) return reject(error);
           try { resolve(JSON.parse(stdout)); } catch (e) { reject(e); }
         });
     });
-    if (!result.ok) return { ok: false, message: String(result.message) };
+    if (!result.ok) return { ok: false, message: String(result.message), dirty: result.dirty, planChanged: result.planChanged === true };
+    if (inspecting) return { ok: true, plan: result.plan };
     // A scan started during removal may contain the old registration.
     if (pending) await pending.catch(() => {});
     const data = await readBoard(true).then(publicBoard).catch(() => null);
     return { ok: true, message: String(result.message), data };
   } catch {
-    return { ok: false, message: '无法确认删除结果，请刷新后检查工作树' };
+    return { ok: false, message: inspecting ? '无法读取删除清单，请刷新后重试' : '无法确认删除结果，请刷新后检查工作树' };
   } finally { removalInFlight = false; }
-});
+}
+ipcMain.handle('board:inspect-worktree-removal', (event, repoId, target, missing) =>
+  runWorktreeRemoval(event, repoId, target, missing, true));
+ipcMain.handle('board:remove-worktree', (event, repoId, target, missing, token) =>
+  runWorktreeRemoval(event, repoId, target, missing, false, token));
 ipcMain.handle('board:open', async (event, target, tool, selectedTerminal) => {
   if (!validSender(event)) throw new Error('Unknown frame');
   if ((!['finder', 'terminal'].includes(tool) && !CLIENTS.some(c => c.id === tool)) || typeof target !== 'string') {

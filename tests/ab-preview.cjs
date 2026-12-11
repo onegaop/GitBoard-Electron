@@ -105,17 +105,18 @@ assert.ok(variant !== reference && variant in names && reference in names);
     assert.equal(await page.getByRole('button', { name: '收起 3 个干净工作树', exact: true }).count(), 1);
     await snap('expanded');
     if (variant === 'i') {
-      for (const [name, status] of [['sync-recovery','目录失联'], ['navigation','改动 1']]) {
+      for (const [name, status] of [['sync-recovery','目录失联'], ['navigation','未提交 1']]) {
         const tree = page.locator('.worktree-row').filter({ has: page.locator('.row-name[title="' + name + '"]') });
-        const chip = tree.locator('.tree-near-status .badge').filter({ hasText:status });
+        const chip = tree.locator('td:nth-child(4) .badge').filter({ hasText:status });
         assert.equal(await chip.isVisible(), true);
-        assert.equal(await tree.locator('td:nth-child(4) .badges').isVisible(), false);
+        assert.equal(await tree.locator('td:first-child .badge').count(), 0);
         const pos = await tree.evaluate(row => {
-          const name = row.querySelector('.row-name'), badge = row.querySelector('.tree-near-status .badge');
-          return { gap:badge.getBoundingClientRect().left - name.getBoundingClientRect().right,
-            clipped:name.clientWidth < name.scrollWidth, buttons:row.querySelectorAll('.actions button').length };
+          const cells = row.querySelectorAll('td');
+          const right = el => el.getBoundingClientRect().right;
+          return { pathWithinCell:right(row.querySelector('.path')) <= right(cells[2]),
+            buttons:row.querySelectorAll('.actions button').length };
         });
-        assert.ok(pos.gap >= 0 && pos.gap <= 12 && !pos.clipped && pos.buttons === 4, JSON.stringify(pos));
+        assert.ok(pos.pathWithinCell && pos.buttons === 4, JSON.stringify(pos));
       }
     }
     const disabledDelete = page.getByRole('button', { name: '删除工作树：sync-recovery', exact: true });
@@ -130,7 +131,7 @@ assert.ok(variant !== reference && variant in names && reference in names);
     if (variant === 'i') {
       assert.deepEqual(screenshots.narrow[1], screenshots.narrow[0]);
       assert.deepEqual(screenshots.light[1], screenshots.light[0]);
-      assert.equal(await page.locator('.tree-near-status').first().isVisible(), false);
+      assert.equal(await page.locator('.worktree-row td:first-child .badge').count(), 0);
     }
     assert.equal(await page.locator('.clean-fold-text').evaluate(e => e.scrollWidth > e.clientWidth), false);
     if (['g','h','i'].includes(variant)) {
