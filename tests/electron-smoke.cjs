@@ -45,8 +45,48 @@ const { _electron } = require('playwright');
     const crossGroup = await page.locator('.repo-row').evaluateAll(rows => rows.map(r => [r.querySelector('.signal'),r.querySelector('.row-name'),r.children[1]].map(n=>n.getBoundingClientRect().x)));
     for (let i=0;i<3;i++) assert.ok(Math.max(...crossGroup.map(a => a[i])) - Math.min(...crossGroup.map(a => a[i])) <= .5, JSON.stringify(crossGroup));
     assert.equal(await page.getByRole('group', { name:'视觉版本' }).count(), 0);
+    // Measure the drawn path rather than the button's larger hit area.
+    const disclosureOffset = row => {
+      const center = selector => {
+        const box = row.querySelector(selector).getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      return Math.abs(center('.repo-toggle svg path') - center('.signal'));
+    };
+    const arrowInset = row => {
+      const path = row.querySelector('.repo-toggle svg path').getBoundingClientRect();
+      return path.top + path.height / 2 - row.getBoundingClientRect().top;
+    };
+    const collapsedCenter = await detail.evaluate(arrowInset);
+    assert.ok(await detail.evaluate(disclosureOffset) < 0.1, 'collapsed arrow aligns with status');
     await detail.locator('.repo-toggle').evaluate(e => e.click());
     await page.locator('.worktree-row').first().waitFor();
+    assert.ok(await detail.evaluate(disclosureOffset) < 0.1, 'expanded arrow aligns with status');
+    assert.equal(await detail.evaluate(arrowInset), collapsedCenter, 'the disclosure stays anchored as the row opens');
+    // Intercept the action before IPC so the test never replaces the user's clipboard.
+    const branchShortcut = button => {
+      const row = button.closest('tr');
+      const selection = window.getSelection();
+      const press = () => row.dispatchEvent(new KeyboardEvent('keydown',
+        { key:'c', metaKey:true, bubbles:true, cancelable:true }));
+      let copies = 0;
+      const intercept = e => { e.stopPropagation(); copies++; };
+      button.addEventListener('click', intercept);
+      try {
+        row.focus({ preventScroll:true });
+        selection.removeAllRanges();
+        const rowDefault = press();
+        selection.selectAllChildren(row.querySelector('.branch-text'));
+        const selectionDefault = press();
+        return { rowDefault, selectionDefault, copies };
+      } finally {
+        selection.removeAllRanges();
+        button.removeEventListener('click', intercept);
+        row.blur();
+      }
+    };
+    assert.deepEqual(await page.locator('.branch-copy').first().evaluate(branchShortcut),
+      { rowDefault:false, selectionDefault:true, copies:1 });
     const fold = page.getByRole('button', { name: /^展开 [1-9]\d* 个干净工作树$/ });
     const quiet = await fold.count() ? Number((await fold.innerText()).match(/\d+/)[0]) : 0;
     assert.equal(await page.locator('.worktree-row:not(.clean-fold-row)').count(), maxTreeCount - quiet);

@@ -2,12 +2,16 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { createRoot } from 'react-dom/client';
 import { Alert, Button, ConfigProvider, Drawer, Dropdown, Empty, Input, Modal, Popover, Table, theme } from 'antd';
 import {
-  AppstoreOutlined, BranchesOutlined, CheckCircleOutlined, CodeOutlined, DownOutlined,
+  AppstoreOutlined, BranchesOutlined, CheckCircleOutlined, CodeOutlined, CopyOutlined, DownOutlined,
   WarningOutlined, ExportOutlined, FolderOpenOutlined, FolderFilled, InfoCircleOutlined, MoonOutlined, ReloadOutlined, RightOutlined,
   SearchOutlined, SunOutlined, SwapOutlined, EditOutlined, HomeFilled, FolderAddOutlined, HolderOutlined, PlusOutlined,
 } from '@ant-design/icons';
 import 'antd/dist/reset.css';
 import './styles.css';
+import './desktop-workbench.css';
+import { BoardPreview, BranchNotice, BranchTools, branchSymbol } from './desktop-branch.jsx';
+import { DesktopGlyph, desktopIcons } from './workbench-glyphs.jsx';
+import { deletionBlock, formatRepositoryOverview, formatWorktreeOverview } from './worktree-overview.mjs';
 import { initialLayout, createGroup, moveItems, materialize, reconcileLayout, previewLayoutKey, localLayoutKey } from '../dev/ab-layout.mjs';
 
 const abPreview = import.meta.env.MODE === 'ab';
@@ -17,6 +21,7 @@ if (abPreview) {
 const egoPreview = import.meta.env.DEV && import.meta.env.MODE === 'ego';
 const browserPreview = abPreview || egoPreview;
 const canOrganize = abPreview || !browserPreview;
+const desktopWorkbench = !browserPreview && Boolean(window.gitBoard);
 const fixtureCase = abPreview ? new URLSearchParams(location.search).get('qa') : null;
 const layoutKey = abPreview ? previewLayoutKey + '-taste-lab' + (fixtureCase ? ':' + fixtureCase : '') : localLayoutKey;
 if (canOrganize) {
@@ -88,6 +93,13 @@ function makeRows(group) {
   });
 }
 function statusBadge([color, label, detail]) {
+  if (desktopWorkbench) {
+    const count = label.match(/^(.+) (\d+)$/);
+    return <span key={label} className={'badge desktop-status ' + color} title={detail}>
+      {color === 'red' && <DesktopGlyph name="alert" />}
+      {count ? <><span>{count[1]}</span> <b>{count[2]}</b></> : label}
+    </span>;
+  }
   return <span key={label} className={'badge ' + color} title={detail}>{color !== 'quiet' && color !== 'blue' && <i />}{label}</span>;
 }
 function StatusOverflow({ rowName, chips }) {
@@ -115,24 +127,60 @@ function StatusOverflow({ rowName, chips }) {
     </Popover>
   </div>;
 }
-function Status({ row, previewOverflow = false }) {
+function ChangeCounts({ items }) {
+  return <dl className="change-counts">
+    {items.map(({ label, count }) => <div key={label} data-zero={!count || undefined}>
+      <dt>{label}</dt><dd>{count}</dd>
+    </div>)}
+  </dl>;
+}
+
+function Status({ row, previewOverflow = false, detail = false }) {
   const tree = row.tree ? row : row.mainTree;
   const chips = [];
+  let breakdown;
   if (row.lost || row.missing || row.error) chips.push(['red', row.tree ? (row.missing ? '目录失联' : '读取失败') : '失联 ' + row.lost]);
   if (row.conflicts) chips.push(['red', '冲突 ' + row.conflicts]);
   if (row.changed) {
     const sources = row.tree ? [row] : (row.trees ?? [tree]);
     const counts = ['staged', 'unstaged', 'untracked'].map(key =>
       sources.reduce((sum, item) => sum + (item?.[key] || 0), 0));
-    const detail = ['已暂存', '未暂存', '未跟踪']
-      .map((label, i) => counts[i] && label + ' ' + counts[i]).filter(Boolean).join(' · ');
-    chips.push(['orange uncommitted', '未提交 ' + row.changed, detail || undefined]);
+    breakdown = ['已暂存', '未暂存', '未跟踪'].map((label, i) => ({ label, count: counts[i] }));
+    const description = breakdown.filter(item => item.count)
+      .map(item => item.label + ' ' + item.count).join(' · ');
+    chips.push(['orange uncommitted', '未提交 ' + row.changed, description || undefined]);
   }
   if (tree.ahead || tree.behind) chips.push(['blue', [tree.ahead ? '↑' + tree.ahead : '', tree.behind ? '↓' + tree.behind : ''].filter(Boolean).join(' ')]);
   else if (!row.tree && row.remote) chips.push(['blue', '附属差异']);
   else if (!chips.length && !tree.missing && !tree.error) {
     if (!tree.upstream) chips.push(['quiet', '无上游']);
     else if (!tree.divergent || !row.fetchAt) chips.push(['quiet', '未获取']);
+  }
+  if (desktopWorkbench) {
+    if (previewOverflow && chips.length > 2) return <StatusOverflow rowName={row.name} chips={chips} />;
+    if (!chips.length && detail) return <span className="muted">无本地改动</span>;
+    return <>
+      <div className="badges">{chips.map(chip => {
+        if (detail || !breakdown || chip[0] !== 'orange uncommitted') return statusBadge(chip);
+        return <BoardPreview key={chip[1]} placement="topRight"
+          content={<div className="change-preview">
+            <strong>{row.name}</strong>
+            {row.tree ? <span>当前工作树</span> :
+              row.trees?.length > 1 && <span>全部 {row.trees.length} 棵工作树</span>}
+            {!row.tree && row.trees?.length > 1 && <ul className="change-sources">
+              {row.trees.slice(0, 5).map(t => <li key={t.path}>
+                <span>{t.isMain ? '主工作树' : t.path.split('/').pop()}</span>
+                <b>{t.missing || t.error ? '未读取' : t.staged + t.unstaged + t.untracked}</b>
+              </li>)}
+              {row.trees.length > 5 && <li>其余 {row.trees.length - 5} 棵请查看详情</li>}
+            </ul>}
+            <ChangeCounts items={breakdown} />
+          </div>}>
+          {statusBadge(chip.slice(0, 2))}
+        </BoardPreview>;
+      })}</div>
+      {detail && breakdown && <ChangeCounts items={breakdown} />}
+    </>;
   }
   const uncommitted = chips.find(([color]) => color === 'orange uncommitted');
   const others = chips.filter(chip => chip !== uncommitted);
@@ -145,13 +193,41 @@ function Status({ row, previewOverflow = false }) {
     {summarize && <StatusOverflow rowName={row.name} chips={chips} />}
   </>;
 }
-function Branch({ row }) {
+// Table cells are memoized independently of search. Match against the entire
+// branch so a query spanning the namespace and ticket keeps both text styles.
+const BoardQuery = React.createContext('');
+function SearchHit({ text, start = 0, end = text.length }) {
+  const query = React.useContext(BoardQuery);
+  const index = query ? text.toLocaleLowerCase().indexOf(query) : -1;
+  const from = Math.max(index, start);
+  const to = Math.min(index + query.length, end);
+  if (index < 0 || from >= to) return text.slice(start, end);
+  return <>{text.slice(start, from)}<mark>{text.slice(from, to)}</mark>{text.slice(to, end)}</>;
+}
+
+function Branch({ row, onRead, checkedAt, full = false }) {
   const t = row.tree ? row : row.mainTree;
   if (!row.branch || row.branch === '—') return <span className="muted">—</span>;
   const neutral = t.detached || row.branch === 'main' || row.branch === 'master';
-  return <span className={'branch ' + (neutral ? 'main' : 'feature')} title={row.branch}>
-    <BranchesOutlined aria-hidden="true" /><span>{row.branch}</span>
-  </span>;
+  const className = 'branch ' + (neutral ? 'main' : 'feature') + (full ? ' branch-full' : '');
+  const slash = !neutral && desktopWorkbench ? row.branch.indexOf('/') : -1;
+  const suffix = row.branch.slice(slash + 1);
+  // Keep issue IDs together when a narrow window wraps a feature branch.
+  const ticket = desktopWorkbench && suffix.match(/^[A-Z][A-Z0-9]{1,10}-\d{1,10}(?=[-_/]|$)/)?.[0];
+  const symbol = desktopWorkbench && branchSymbol(row.branch, t.detached);
+  const content = <>{desktopWorkbench ? <DesktopGlyph name={symbol} /> : <BranchesOutlined aria-hidden="true" />}
+    <span className="branch-text">
+      {slash >= 0 && <span className="branch-prefix"><SearchHit text={row.branch} end={slash + 1} /></span>}
+      {ticket && <span className="branch-ticket"><SearchHit text={row.branch} start={slash + 1} end={slash + 1 + ticket.length} /></span>}
+      <SearchHit text={row.branch} start={slash + 1 + (ticket?.length || 0)} />
+    </span></>;
+  if (!onRead) return <span className={className} title={row.branch}>{content}</span>;
+  const read = <button type="button" title={row.branch} className={className + ' branch-read'} aria-label={'查看完整分支：' + row.branch}
+    onClick={() => onRead(row)}>{content}</button>;
+  if (t.detached) return read;
+  return <BranchTools key={row.branch} row={row} commitAge={row.commit?.date && time(row.commit.date, checkedAt)}>
+    {read}
+  </BranchTools>;
 }
 function icon(title, Icon, click, disabled = false, hint = '') {
   return <Button type="text" className="icon-button" aria-label={title} title={hint ? `${title}（${hint}）` : title} icon={<Icon />}
@@ -174,6 +250,28 @@ function LabOverview({ rows, active, onChange, showUnverified }) {
     </nav>
   </section>;
 }
+const WorkbenchOverview = React.memo(function WorkbenchOverview({ rows, active, onChange, visibleTrees }) {
+  const counts = useMemo(() => Object.fromEntries([
+    ...labFilters.map(f => [f.key, rows.filter(f.match).length]),
+    ['attention', rows.filter(attentionMatch).length],
+    ['trees', rows.reduce((n, row) => n + row.trees.length, 0)],
+  ]), [rows]);
+  const views = [filters[0], { key: 'attention', name: '需处理', color: 'orange' }, ...filters.slice(1), checkFilter];
+  return <section className="workbench-overview" aria-label="仓库概览">
+    <nav className="workbench-filters" aria-label="仓库状态筛选">
+      {views.map(({key, name, color}) => (
+        <button key={key} type="button" data-tone={color} data-filter={key}
+          aria-pressed={active === key} onClick={() => onChange(key)}>
+          <span>{name}</span><b className="workbench-count" data-empty={counts[key] === 0 || undefined}>{counts[key]}</b>
+        </button>
+      ))}
+    </nav>
+    <span className="workbench-summary" title={rows.length + ' 个仓库，共 ' + counts.trees + ' 棵工作树'}>
+      <DesktopGlyph name="tree" /> <b>{visibleTrees !== counts.trees ? visibleTrees + ' / ' : ''}{counts.trees}</b> 棵工作树
+    </span>
+  </section>;
+});
+
 const MetricStrip = React.memo(function MetricStrip({ rows, active, onChange }) {
   return <section className="metrics" aria-label="仓库状态概览">
     {['attention', checkFilter.key].includes(active) && <button type="button" className="lab-pinned-filter" aria-pressed="true" onClick={() => onChange('all')}>{active === 'attention' ? '需处理' : '待核实'} · 清除</button>}
@@ -194,22 +292,59 @@ function WorktreeExpandIcon({ expanded, expandable, record, onClick }) {
   const title = (expanded ? '收起 ' : '展开 ') + (record.treeCount ?? record.children.length) + ' 个工作树';
   return <button type="button" className="repo-toggle" aria-expanded={expanded}
     aria-label={title} title={title} onClick={onClick}>
-    <RightOutlined className="disclosure-glyph" style={{ transform: expanded ? 'rotate(90deg)' : undefined }} />
+    {desktopWorkbench ? <DesktopGlyph name="chevron" /> : <RightOutlined className="disclosure-glyph" style={{ transform: expanded ? 'rotate(90deg)' : undefined }} />}
   </button>;
 }
 const treeComponents = { ExpandIcon: WorktreeExpandIcon };
 
-function deletionBlock(tree) {
-  if (tree.isMain) return '主工作树不可删除';
-  if (tree.locked) return '工作树已锁定';
-  if (tree.missing && tree.prunable && !tree.error) return null;
-  if (tree.error || tree.missing) return '无法确认目录缺失';
-  if (tree.detached) return '游离 HEAD（目录存在），不可删除';
-  if (tree.conflicts || tree.changed) return '存在本地改动';
-  return null;
+function focusBoardRow(row) {
+  if (!row) return;
+  const target = row.querySelector('.clean-fold-toggle') ?? row;
+  target.focus({ preventScroll: true });
+  row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, showDetails, openExternal, terminalName, checkedAt, onDelete, organizer, polished, entryRowId }) {
+// macOS may deliver Edit → Copy instead of a keydown. Only claim the
+// command on a focused board row, never for text or a nested control.
+function copyFocusedBranch(e) {
+  if (!desktopWorkbench || e.target !== document.activeElement ||
+      !e.target.matches('tr.repo-row,tr.worktree-row') || window.getSelection()?.toString()) return;
+  const copy = e.target.querySelector('.branch-copy');
+  if (!copy) return;
+  e.preventDefault();
+  if (!e.repeat) copy.click();
+}
+
+function navigateRow(e, record, showDetails) {
+  const row = e.currentTarget;
+  if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing &&
+      e.key.toLowerCase() === 'c') return copyFocusedBranch(e);
+  if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+  const isControl = e.target !== row;
+  if (isControl && (!desktopWorkbench || !e.target.matches('.repo-toggle,.tree-count,.clean-fold-toggle,.branch-copy,.branch-read'))) return;
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    const rows = Array.from(row.closest('.scroll-board').querySelectorAll(desktopWorkbench ? '.repo-row,.worktree-row' : '.repo-row'));
+    focusBoardRow(rows[rows.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)]);
+  } else if (record.tree && e.key === 'ArrowLeft' && !record.cleanFold) {
+    e.preventDefault();
+    let parent = row.previousElementSibling;
+    while (parent?.matches('.worktree-row')) parent = parent.previousElementSibling;
+    focusBoardRow(parent);
+  } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || (!isControl && e.key === ' ')) {
+    const disclosure = row.querySelector('.repo-toggle,.clean-fold-toggle');
+    if (!disclosure) return;
+    e.preventDefault();
+    const open = disclosure.getAttribute('aria-expanded') === 'true';
+    if (e.key === ' ' || (open ? e.key === 'ArrowLeft' : e.key === 'ArrowRight')) disclosure.click();
+    else if (desktopWorkbench && open && row.nextElementSibling?.matches('.worktree-row')) focusBoardRow(row.nextElementSibling);
+  } else if (!isControl && e.key === 'Enter') {
+    e.preventDefault();
+    showDetails(record);
+  }
+}
+
+const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleGroup, showDetails, openExternal, terminalName, checkedAt, onDelete, organizer, polished, entryRowId, onRowFocus, onCopyGroup, onCopyRepository }) {
   const [expanded, setExpanded] = useState(() => organizer ? [...organizer.expanded.current] : []);
   const [shownClean, setShownClean] = useState(() => new Set(organizer?.clean.current));
   const cleanMemory = organizer?.clean;
@@ -226,38 +361,54 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
       return next;
     });
   }, [cleanMemory]);
+  // A linked branch match is visible only for this search. Keep manual expansion separate.
+  const [dismissed, setDismissed] = useState(() => new Set());
+  React.useLayoutEffect(() => { setDismissed(old => old.size ? new Set() : old); }, [term]);
   const dataSource = useMemo(() => group.repos.map(repo => {
     if (!repo.children) return repo;
-    const quiet = repo.children.filter(row => !row.isMain && row.clean);
-    if (!quiet.length) return repo;
-    const visible = repo.children.filter(row => row.isMain || !row.clean);
+    const linkedMatch = !!term && ![repo.name, repo.path, repo.branch, group.name]
+      .some(value => value?.toLocaleLowerCase().includes(term));
+    const fold = row => !row.isMain && row.clean && !(linkedMatch &&
+      [row.path, row.branch].some(value => value?.toLocaleLowerCase().includes(term)));
+    const quiet = repo.children.filter(fold);
+    if (!quiet.length) return linkedMatch ? { ...repo, linkedMatch } : repo;
+    const visible = repo.children.filter(row => !fold(row));
     const reveal = shownClean.has(repo.rowKey);
-    return { ...repo, treeCount: repo.children.length, defaultTreeRows: visible.length + 1,
+    return { ...repo, linkedMatch, treeCount: repo.children.length, defaultTreeRows: visible.length + 1,
       children: [...visible, { rowKey: 'clean-fold:' + repo.rowKey, tree: true, cleanFold: true,
         repoKey: repo.rowKey, count: quiet.length, reveal }, ...(reveal ? quiet : [])] };
-  }), [group.repos, shownClean]);
+  }), [group.repos, group.name, shownClean, term]);
+  const displayedKeys = term ? [...new Set([...expanded, ...dataSource
+    .filter(repo => repo.linkedMatch && !dismissed.has(repo.rowKey)).map(repo => repo.rowKey)])] : expanded;
   const pending = useRef(null);
   const columns = useMemo(() => [
     {
-      title: '仓库', key: 'repo', width: 242, ellipsis: true, shouldCellUpdate: (r, p) => r !== p,
+      // Drag availability and handlers also depend on search/filter state, not just the row.
+      title: '仓库', key: 'repo', width: 242, ellipsis: true,
       render: (_, r) => r.cleanFold ? <button type="button" className="worktree-label clean-fold-toggle"
         aria-expanded={r.reveal} aria-label={(r.reveal ? '收起' : '展开') + ' ' + r.count + ' 个干净工作树'}
         onClick={() => toggleClean(r.repoKey)}>
-        <span className="tree-node" aria-hidden="true">{r.reveal ? <DownOutlined /> : <RightOutlined />}</span>
+        <span className="tree-node" aria-hidden="true">{desktopWorkbench ? <DesktopGlyph name={r.reveal ? "down" : "chevron"} /> : r.reveal ? <DownOutlined /> : <RightOutlined />}</span>
         <span className="clean-fold-text">{r.reveal ? '收起' : '展开'} {r.count} 个干净工作树</span>
       </button> : <span className={'repo-label' + (r.tree ? ' worktree-label' : '') + (r.tree && r.clean ? ' muted' : '')}>
         {r.tree
           ? <span className="tree-node" aria-hidden="true">{r.isMain
-            ? <HomeFilled className="home" /> : <i className={'signal ' + statusColor(r)} />}</span>
+            ? (desktopWorkbench ? <DesktopGlyph name="home" className="home" /> : <HomeFilled className="home" />) : <i className={'signal ' + statusColor(r)} />}</span>
           : <i aria-hidden className={'signal ' + statusColor(r)} />}
         {organizer && !r.tree && <span className="preview-grip" aria-label={'拖动仓库：' + r.name}
           title={organizer.enabled ? '拖动排序；⌘ 点击可多选' : '清除筛选后可拖动排序'} draggable={organizer.enabled}
-          onDragStart={e => organizer.start(e, 'r:' + r.id)} onDragEnd={organizer.end}><HolderOutlined aria-hidden="true" /></span>}
-        <span className="row-name" title={r.name}>{r.name}</span>
-        {!r.tree && r.children && <span className="tree-count" title={r.trees.length + ' 个工作树'}>{r.trees.length} 树</span>}
+          onDragStart={e => organizer.start(e, 'r:' + r.id)} onDragEnd={organizer.end}>{desktopWorkbench ? <DesktopGlyph name="grip" /> : <HolderOutlined aria-hidden="true" />}</span>}
+        <span className="row-name" title={desktopWorkbench && r.tree ? r.path : r.name}><SearchHit text={r.name} /></span>
+        {!r.tree && r.children && (desktopWorkbench
+          ? <button type="button" className="tree-count" title={'展开或收起 ' + r.trees.length + ' 棵工作树'}
+              aria-label={'切换工作树列表，共 ' + r.trees.length + ' 棵'}
+              onClick={e => e.currentTarget.closest('tr').querySelector('.repo-toggle')?.click()}>
+              <DesktopGlyph name="tree" />{r.trees.length}
+            </button>
+          : <span className="tree-count" title={r.trees.length + ' 个工作树'}>{r.trees.length} 树</span>)}
       </span>,
     },
-    { title: '分支', key: 'branch', width: 280, ellipsis: true, shouldCellUpdate: (r, p) => r !== p, render: (_, r) => !r.cleanFold && <Branch row={r} /> },
+    { title: '分支', key: 'branch', width: 280, ellipsis: true, shouldCellUpdate: (r, p) => r !== p, render: (_, r) => !r.cleanFold && <Branch row={r} checkedAt={checkedAt} onRead={desktopWorkbench ? showDetails : undefined} /> },
     { title: '最近提交 / 路径', key: 'commit', className: 'commit-col', shouldCellUpdate: (r, p) => r !== p, render: (_, r) =>
       r.cleanFold ? null : r.tree ? <span className="path" title={r.path}>{shortPath(r.path)}</span>
         : <span className="commit"><span title={r.commit.subject}>{r.commit.subject || '—'}</span><time>{time(r.commit.date, checkedAt)}</time></span> },
@@ -268,22 +419,24 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
               disabled={abPreview} title={abPreview ? '样例预览，不会删除工作树' : undefined}
               onClick={() => onDelete(r)}>删除</Button>}
       </div> },
-    { title: '操作', key: 'actions', width: 132, shouldCellUpdate: (r, p) => r !== p, render: (_, r) => {
+    { title: '操作', key: 'actions', width: onCopyRepository ? 168 : 132, shouldCellUpdate: (r, p) => r !== p, render: (_, r) => {
       if (r.cleanFold) return null;
       const t = r.tree ? r : r.mainTree;
       const unavailable = t.missing || !!t.error;
       return <div className="actions">
-        {icon('在 SourceTree 打开', ExportOutlined, () => openExternal(t, 'sourcetree'), unavailable, '双击行')}
-        {icon('在 ' + terminalName + ' 打开', CodeOutlined, () => openExternal(t, 'terminal'), unavailable, '聚焦后按 Enter')}
-        {icon('在 Finder 显示', FolderOpenOutlined, () => openExternal(t, 'finder'), unavailable, '聚焦后按 Enter')}
-        {icon('查看详情', InfoCircleOutlined, () => showDetails(r), false, '聚焦后按 Enter')}
+        {onCopyRepository && !r.tree && icon('复制仓库概况：' + r.name, desktopWorkbench ? desktopIcons.copy : CopyOutlined, () => void onCopyRepository(r))}
+        {icon('在 SourceTree 打开', desktopWorkbench ? desktopIcons.external : ExportOutlined, () => openExternal(t, 'sourcetree'), unavailable, '双击行')}
+        {icon('在 ' + terminalName + ' 打开', desktopWorkbench ? desktopIcons.terminal : CodeOutlined, () => openExternal(t, 'terminal'), unavailable, '聚焦后按 Enter')}
+        {icon('在 Finder 显示', desktopWorkbench ? desktopIcons.folder : FolderOpenOutlined, () => openExternal(t, 'finder'), unavailable, '聚焦后按 Enter')}
+        {icon('查看详情', desktopWorkbench ? desktopIcons.inspector : InfoCircleOutlined, () => showDetails(r), false, '聚焦后按 Enter')}
       </div>;
     }},
-  ], [showDetails, openExternal, terminalName, checkedAt, toggleClean, onDelete, organizer?.enabled, organizer?.start, organizer?.end]);
+  ], [showDetails, openExternal, terminalName, checkedAt, toggleClean, onDelete, onCopyRepository, organizer?.enabled, organizer?.start, organizer?.end]);
 
   // Measure event-to-DOM mutation and next animation callback separately.
   // Neither metric is advertised as physical screen presentation time.
   const onExpand = useCallback((willOpen, row) => {
+    if (row.linkedMatch && !willOpen) setDismissed(old => new Set(old).add(row.rowKey));
     if (expandedMemory) {
       willOpen ? expandedMemory.current.add(row.rowKey) : expandedMemory.current.delete(row.rowKey);
       if (!willOpen) cleanMemory.current.delete(row.rowKey);
@@ -313,17 +466,21 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
   return <section className={group.loose ? "group loose" : "group"} aria-label={group.loose && !polished ? undefined : group.name}>
     {!group.loose && <div className={organizer ? 'preview-group-heading' : undefined} {...(organizer?.target('g:' + group.id, true) ?? {})}>
     <button className="group-heading" type="button" aria-expanded={opened} onClick={() => toggleGroup(group.id)}>
-      {opened ? <DownOutlined className="group-chevron" /> : <RightOutlined className="group-chevron" />}
-      <FolderFilled className="group-icon" />
-      <strong>{group.name}</strong><span className="count">{group.repos.length}</span>
+      {desktopWorkbench ? <DesktopGlyph name={opened ? 'down' : 'chevron'} className="group-chevron" />
+        : opened ? <DownOutlined className="group-chevron" /> : <RightOutlined className="group-chevron" />}
+      {desktopWorkbench ? <DesktopGlyph name="group" className="group-icon" /> : <FolderFilled className="group-icon" />}
+      <strong><SearchHit text={group.name} /></strong><span className="count" aria-label={group.repos.length + ' 个仓库'}>{group.repos.length}</span>
       {!!critical && <span className="badge red">{critical} 异常</span>}
       {attention > critical && <span className="badge orange">{attention - critical} 需处理</span>}
     </button>
     {organizer && <span className="preview-grip" aria-label={'拖动分组：' + group.name}
       title={organizer.enabled ? '拖动分组排序' : '清除筛选后可拖动排序'} draggable={organizer.enabled}
-      onDragStart={e => organizer.start(e, 'g:' + group.id)} onDragEnd={organizer.end}><HolderOutlined aria-hidden="true" /></span>}
+      onDragStart={e => organizer.start(e, 'g:' + group.id)} onDragEnd={organizer.end}>{desktopWorkbench ? <DesktopGlyph name="grip" /> : <HolderOutlined aria-hidden="true" />}</span>}
+    {onCopyGroup && <Button type="text" size="small" className="copy-worktree-overview" icon={desktopWorkbench ? <DesktopGlyph name="copy" /> : <CopyOutlined />} aria-label="复制工作树概况"
+      title="复制组内全部仓库与工作树（含当前筛选隐藏的条目）"
+      onClick={() => void onCopyGroup(group.id)}>复制工作树概况</Button>}
     </div>}
-    {group.loose && polished && <div className="preview-group-heading">
+    {group.loose && polished && !desktopWorkbench && <div className="preview-group-heading">
       <div className="group-heading loose-heading" role="heading" aria-level={2}>
         <span className="group-chevron" aria-hidden="true" /><FolderFilled className="group-icon loose-icon" aria-hidden="true" />
         <strong>未分组</strong><span className="count">{group.repos.length}</span>
@@ -331,7 +488,7 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
         {attention > critical && <span className="badge orange">{attention - critical} 需处理</span>}
       </div>
     </div>}
-    {(group.loose || opened) && <div className={group.loose && !polished ? "loose-list" : "island"}>
+    {(group.loose || opened) && <div className={group.loose && (!polished || desktopWorkbench) ? "loose-list" : "island"}>
       <Table rowKey="rowKey" tableLayout="fixed" columns={columns} dataSource={dataSource}
         rowClassName={r => r.cleanFold ? 'worktree-row clean-fold-row' : r.tree ? 'worktree-row' + (canOrganize && statusColor(r) !== 'none' ? ' preview-tree-' + statusColor(r) : '') : 'repo-row' } showHeader={false} pagination={false}
         onRow={r => ({
@@ -341,31 +498,9 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
             ...(polished ? {
               tabIndex: r.rowKey === entryRowId ? 0 : -1,
               onFocus: e => {
-                if (e.target !== e.currentTarget) return;
-                const prior = e.currentTarget.closest('.scroll-board')?.querySelector('.repo-row[tabindex="0"]');
-                if (prior && prior !== e.currentTarget) prior.tabIndex = -1;
-                e.currentTarget.tabIndex = 0;
+                if (e.target === e.currentTarget) onRowFocus(r.rowKey);
               },
-              onKeyDown: e => {
-                if (e.target !== e.currentTarget || e.isComposing) return;
-                const row = e.currentTarget;
-                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                  const repos = Array.from(row.closest('.scroll-board').querySelectorAll('.repo-row'));
-                  const next = repos[repos.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)];
-                  e.preventDefault();
-                  next?.focus({ preventScroll:true });
-                  next?.scrollIntoView({ block:'nearest', inline:'nearest' });
-                } else if (['ArrowRight', 'ArrowLeft', ' '].includes(e.key)) {
-                  const disclosure = row.querySelector('.repo-toggle');
-                  if (!disclosure) return;
-                  e.preventDefault();
-                  const isOpen = disclosure.getAttribute('aria-expanded') === 'true';
-                  if (e.key === ' ' || (e.key === 'ArrowRight' && !isOpen) || (e.key === 'ArrowLeft' && isOpen)) disclosure.click();
-                } else if (e.key === 'Enter') {
-                  e.preventDefault();
-                  showDetails(r);
-                }
-              },
+              onKeyDown: e => navigateRow(e, r, showDetails),
             } : {}),
             onClick: e => {
               if (e.target.closest?.('button,a,input,[role="button"],[draggable="true"]')) return;
@@ -373,6 +508,13 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
               if (polished) e.currentTarget.focus({ preventScroll:true });
             },
           } : null),
+          ...(desktopWorkbench && r.tree ? {
+            tabIndex: r.cleanFold ? undefined : -1,
+            onKeyDown: e => navigateRow(e, r, showDetails),
+            onClick: e => {
+              if (!r.cleanFold && !e.target.closest('button,a,input')) e.currentTarget.focus({ preventScroll:true });
+            },
+          } : {}),
           'data-default-tree-rows': r.defaultTreeRows ?? r.children?.length,
           onDoubleClick: e => {
             if (!r.cleanFold && !e.target.closest?.('button, a, input, [role="button"]')) {
@@ -382,7 +524,7 @@ const GroupTable = React.memo(function GroupTable({ group, opened, toggleGroup, 
         })}
         locale={{ emptyText: organizer ? '把仓库拖到分组标题，即可移入' : '这个分组没有仓库' }} className="board-table" components={treeComponents}
         expandable={{
-          expandedRowKeys: expanded,
+          expandedRowKeys: displayedKeys,
           onExpand,
           indentSize: 16,
         }} />
@@ -398,6 +540,17 @@ function App() {
     return 'k';
   });
   const previewBoard = useRef(null);
+  useEffect(() => {
+    if (!desktopWorkbench) return;
+    const syncFocus = () => document.documentElement.toggleAttribute('data-inactive', !document.hasFocus());
+    syncFocus();
+    window.addEventListener('focus', syncFocus);
+    window.addEventListener('blur', syncFocus);
+    return () => {
+      window.removeEventListener('focus', syncFocus);
+      window.removeEventListener('blur', syncFocus);
+    };
+  }, []);
   const anchor = useRef(null);
   function chooseVisual(next) {
     const scroll = previewBoard.current;
@@ -440,9 +593,13 @@ function App() {
   const [error, setError] = useState('');
   const [status, setStatus] = useState('all');
   const [query, setQuery] = useState('');
-  const [term, setTerm] = useState('');
+  const [delayedTerm, setDelayedTerm] = useState('');
+  const term = desktopWorkbench ? query.trim().toLocaleLowerCase() : delayedTerm;
   const [closed, setClosed] = useState(() => new Set());
-  const [selected, setSelected] = useState(null);
+  const [activeRow, setActiveRow] = useState(null);
+  // Keep the inspector populated during its exit, without delaying focus return.
+  const [exitingRow, setExitingRow] = useState(null);
+  const selected = activeRow ?? exitingRow;
   const [notice, setNotice] = useState(null);
   const [remoteBusy, setRemoteBusy] = useState(false);
   const [manualFetchConfirm, setManualFetchConfirm] = useState(false);
@@ -464,6 +621,7 @@ function App() {
     api.inspectWorktreeRemoval(deleteTarget.repoId, deleteTarget.path, deleteTarget.missing)
       .then(result => {
         if (cancelled) return;
+        if (result.data) setBoard(result.data);
         if (result.ok && result.plan?.token) setDeletePlan(result.plan);
         else setDeleteError(result.ok ? { message: '无法读取完整删除清单，未删除。' } : result);
       })
@@ -484,17 +642,17 @@ function App() {
     setDeleteError(null);
     try {
       const result = await api.removeWorktree(deleteTarget.repoId, deleteTarget.path, deleteTarget.missing, deletePlan.token);
+      if (result.data) setBoard(result.data);
       if (!result.ok) {
         setDeleteError(result);
         setDeletePlan(null);
         if (result.planChanged) setPlanRevision(current => current + 1);
         return;
       }
-      if (result.data) setBoard(result.data);
-      else await refresh(true);
       setDeleteTarget(null);
       setDeletePlan(null);
-      setNotice({ message: result.message });
+      setNotice(result.data ? { message: result.message } :
+        { error: true, message: result.message + '；没能重新检查此仓库，请点刷新本地' });
     } catch {
       setDeletePlan(null);
       setDeleteError({ message: '无法确认删除结果，请刷新后检查工作树。' });
@@ -571,8 +729,9 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!query) { setTerm(''); return; }
-    const id = setTimeout(() => setTerm(query.trim().toLocaleLowerCase()), 120);
+    if (desktopWorkbench) return;
+    if (!query) { setDelayedTerm(''); return; }
+    const id = setTimeout(() => setDelayedTerm(query.trim().toLocaleLowerCase()), 120);
     return () => clearTimeout(id);
   }, [query]);
   useEffect(() => {
@@ -581,17 +740,23 @@ function App() {
   }, [dark]);
   useEffect(() => {
     function onKey(e) {
-      if (e.defaultPrevented || e.isComposing) return;
+      if (e.defaultPrevented || e.isComposing || activeRow || newGroup !== null || deleteTarget || manualFetchConfirm) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         search.current?.focus({ cursor: 'all' });
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'r') { e.preventDefault(); void refresh(); }
-      if (e.key === 'Escape' && !selected && newGroup === null) { setQuery(''); setStatus('all'); }
+      if (e.key === 'Escape') {
+        setQuery('');
+        if (!query || !desktopWorkbench) setStatus('all');
+        if (desktopWorkbench && (query || status !== 'all') && e.target.closest?.('.scroll-board')) {
+          search.current?.focus({ preventScroll:true });
+        }
+      }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [refresh, selected, newGroup]);
+  }, [refresh, activeRow, newGroup, deleteTarget, manualFetchConfirm, query, status]);
   const source = board?.groups;
   const activeLayout = useMemo(() => canOrganize && source ? (abPreview ? layout ?? initialLayout(source) : reconcileLayout(layout, source)) : null, [source, layout]);
   useEffect(() => {
@@ -671,7 +836,7 @@ function App() {
       const result = await api.addRepository();
       if (result.canceled) return;
       if (!result.ok) { setNotice({error:true, message:result.message}); return; }
-      setStatus('all'); setQuery(''); setTerm(''); setBoard(result.data);
+      setStatus('all'); setQuery(''); setDelayedTerm(''); setBoard(result.data);
       setNotice({message:'已添加仓库'});
     } catch { setNotice({error:true, message:'添加仓库失败，请重试'}); }
   };
@@ -683,7 +848,7 @@ function App() {
     newGroupId.current = id;
     setStatus('all');
     setQuery('');
-    setTerm('');
+    setDelayedTerm('');
     setLayout(next);
     setNewGroup(null);
   };
@@ -691,28 +856,92 @@ function App() {
     const ordered = canOrganize && activeLayout ? materialize(activeLayout, source) : source || [];
     return ordered.map(g => ({ ...g, repos: makeRows(g) }));
   }, [source, activeLayout]);
+  const copyGroup = useCallback(async groupId => {
+    const group = groups.find(candidate => candidate.id === groupId);
+    if (!group || !api?.copyWorktreeOverview) return;
+    try {
+      await api.copyWorktreeOverview(formatWorktreeOverview(group, board.checkedAt));
+      setNotice({ message: '已复制「' + group.name + '」全部工作树概况' });
+    } catch {
+      setNotice({ error: true, message: '复制工作树概况失败' });
+    }
+  }, [groups, board?.checkedAt]);
+  const copyRepository = useCallback(async repo => {
+    try {
+      await api.copyWorktreeOverview(formatRepositoryOverview(repo, board?.checkedAt));
+      setNotice({ message: '已复制「' + repo.name + '」工作树概况' });
+    } catch {
+      setNotice({ error: true, message: '复制仓库概况失败' });
+    }
+  }, [board?.checkedAt]);
   const allRows = useMemo(() => groups.flatMap(g => g.repos), [groups]);
+  useEffect(() => {
+    setActiveRow(current => {
+      if (!current) return null;
+      const repo = allRows.find(row => row.id === (current.tree ? current.repoId : current.id));
+      return (current.tree ? repo?.children?.find(row => row.rowKey === current.rowKey) : repo) ?? null;
+    });
+  }, [allRows]);
   const visible = useMemo(() => {
     if (status === 'all' && !term) return groups;
-    const f = status === 'attention' ? { match: r => r.conflicts || r.lost || r.changed || r.remote } : (labFilters.find(f => f.key === status) ?? filters[0]);
+    const f = status === 'attention' ? { match: attentionMatch } : (labFilters.find(f => f.key === status) ?? filters[0]);
     return groups.map(g => ({ ...g, repos: g.repos.filter(r => f.match(r) && (!term || r.haystack.includes(term))) }))
       .filter(g => g.repos.length);
   }, [groups, status, term]);
-  const entryRowId = visible.find(g => (g.loose || !closed.has(g.id)) && g.repos.length)?.repos[0]?.rowKey;
-  const toggle = useCallback(id => setClosed(old => { const next = new Set(old); next.has(id) ? next.delete(id) : next.add(id); return next; }), []);
+  const visibleTrees = useMemo(() => visible.reduce((total, group) =>
+    total + group.repos.reduce((count, row) => count + row.trees.length, 0), 0), [visible]);
+  const filtering = desktopWorkbench && (status !== 'all' || !!term);
+  // Result groups start open. Clearing a search returns to the user's original folds.
+  const [closedResults, setClosedResults] = useState(() => new Set());
+  const collapsed = filtering ? closedResults : closed;
+  const [focusedRepo, setFocusedRepo] = useState(null);
+  const openRepos = useMemo(() => visible.flatMap(group =>
+    group.loose || !collapsed.has(group.id) ? group.repos : []), [visible, collapsed]);
+  const entryRowId = openRepos.some(row => row.rowKey === focusedRepo) ? focusedRepo : openRepos[0]?.rowKey;
+  const toggle = useCallback(id => {
+    const update = filtering ? setClosedResults : setClosed;
+    update(old => {
+      const next = new Set(old);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  }, [filtering]);
+  // The browser may already have clamped scrollTop when a short result list commits.
+  const lastUnfilteredScroll = useRef(0);
+  const originalScroll = useRef(null);
+  React.useLayoutEffect(() => {
+    const board = previewBoard.current;
+    if (!desktopWorkbench || !board) return;
+    setClosedResults(old => old.size ? new Set() : old);
+    if (filtering) {
+      originalScroll.current ??= lastUnfilteredScroll.current;
+      board.scrollTop = 0;
+    } else if (originalScroll.current !== null) {
+      board.scrollTop = originalScroll.current;
+      originalScroll.current = null;
+    }
+  }, [term, status, filtering]);
   const tokens = useMemo(() => ({
     algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
     token: { colorPrimary: '#2563eb', borderRadius: 10, colorText: dark ? '#edf3fb' : '#0f172a',
       colorBorder: dark ? '#303948' : '#d8e0ea', colorBgContainer: dark ? '#161a22' : '#ffffff',
       colorBgElevated: dark ? '#1b2330' : '#ffffff', colorTextPlaceholder: dark ? '#8799af' : '#627085',
+      ...(desktopWorkbench && {
+        colorPrimary: dark ? '#9fc5b6' : '#236456',
+        colorText: dark ? '#f0eee8' : '#232522',
+        colorBorder: dark ? '#494743' : '#deded8',
+        colorBgContainer: dark ? '#242320' : '#fcfbf8',
+        colorBgElevated: dark ? '#2c2b28' : '#fffefa',
+        colorTextPlaceholder: dark ? '#aaa9a2' : '#716f69',
+      }),
       fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif' },
     components: { Table: { cellPaddingBlock: 10, cellPaddingInline: 10, rowHoverBg: dark ? '#242c3a' : '#f4f7fc' } },
   }), [dark]);
 
   return <ConfigProvider theme={tokens} wave={{ disabled: true }}>
-    <main className="window" data-ab={canOrganize ? visual : undefined}>
+    <main className="window" data-workbench={desktopWorkbench ? "" : undefined} data-repo-copy={!browserPreview && api?.copyWorktreeOverview ? "" : undefined} data-ab={canOrganize ? visual : undefined} data-native-titlebar={!browserPreview && api?.nativeTitlebar ? "" : undefined}>
       <header className="window-bar">
-        <div className="window-title">GitBoard</div>
+        <div className="window-title">{desktopWorkbench && <span className="workbench-mark"><DesktopGlyph name="mark" /></span>}GitBoard</div>
         {abPreview && <div className="ab-switch" role="group" aria-label="视觉版本">
           {[
             ['a', '现版'], ['b', '减法'], ['c', ''], ['d', ''], ['e', ''], ['f', ''], ['g', ''], ['h', ''], ['i', '对照'], ['j', '对位'], ['k', '精读'],
@@ -723,9 +952,16 @@ function App() {
             </button>)}
         </div>}
         <div className="window-tools">
-          <Input ref={search} aria-label="搜索仓库、分组、路径或分支" className="search" prefix={<SearchOutlined />} suffix={<kbd>⌘ F</kbd>}
-            placeholder="搜索仓库、分组或分支" value={query} allowClear onChange={e => setQuery(e.target.value)} />
-          <Button className="local-refresh" icon={<ReloadOutlined />} loading={busy} onClick={() => void refresh()} aria-label="刷新本地">刷新本地</Button>
+          <Input ref={search} aria-label="搜索仓库、分组、路径或分支" className="search" prefix={desktopWorkbench ? <DesktopGlyph name="search" /> : <SearchOutlined />} suffix={<kbd>⌘ F</kbd>}
+            placeholder={desktopWorkbench ? "搜索仓库或分支" : "搜索仓库、分组或分支"}
+            onKeyDown={e => {
+              if (!desktopWorkbench || e.nativeEvent.isComposing || !['ArrowDown', 'Enter'].includes(e.key)) return;
+              const first = previewBoard.current?.querySelector('.repo-row');
+              if (!first) return;
+              e.preventDefault();
+              focusBoardRow(first);
+            }} value={query} allowClear onChange={e => setQuery(e.target.value)} />
+          <Button className="local-refresh" icon={desktopWorkbench ? <DesktopGlyph name="refresh" /> : <ReloadOutlined />} loading={busy} onClick={() => void refresh()} aria-label="刷新本地">刷新本地</Button>
           {abPreview && !!board && <Button className="remote-mode" disabled title="样例预览不获取远端">
             <span>远端获取</span><span className="remote-mode-value">手动</span><DownOutlined aria-hidden="true" />
           </Button>}
@@ -746,40 +982,63 @@ function App() {
               <span className="remote-mode-value" data-auto={remoteAuto}>
                 {remoteAuto ? '自动 · ' + remoteInterval + ' 分钟' : '手动'}
               </span>
-              <DownOutlined aria-hidden="true" />
+              <DesktopGlyph name="down" />
             </Button>
           </Dropdown>}
-          {organizer && !browserPreview && icon('添加仓库', PlusOutlined, () => void addRepository())}
-          {organizer && icon('新建分组', FolderAddOutlined, () => { setGroupError(''); setNewGroup(''); })}
-          {icon(dark ? '浅色模式' : '深色模式', dark ? SunOutlined : MoonOutlined, () => setDark(d => !d))}
+          {organizer && !browserPreview && icon('添加仓库', desktopWorkbench ? desktopIcons.add : PlusOutlined, () => void addRepository())}
+          {organizer && icon('新建分组', desktopWorkbench ? desktopIcons.groupAdd : FolderAddOutlined, () => { setGroupError(''); setNewGroup(''); })}
+          {icon(dark ? '浅色模式' : '深色模式', desktopWorkbench ? (dark ? desktopIcons.sun : desktopIcons.moon) : dark ? SunOutlined : MoonOutlined, () => setDark(d => !d))}
         </div>
       </header>
       <div className="overview">
-        {visual === 'j' || visual === 'k' ? <LabOverview rows={allRows} active={status} onChange={setStatus} showUnverified={visual === 'k'} /> : <MetricStrip rows={allRows} active={status} onChange={setStatus} />}
+        {desktopWorkbench ? <WorkbenchOverview rows={allRows} visibleTrees={visibleTrees} active={status} onChange={setStatus} /> : visual === 'j' || visual === 'k' ? <LabOverview rows={allRows} active={status} onChange={setStatus} showUnverified={visual === 'k'} /> : <MetricStrip rows={allRows} active={status} onChange={setStatus} />}
       </div>
-      <div className="scroll-board" ref={canOrganize ? previewBoard : undefined} aria-label="Git 仓库清单">
+      <div className="scroll-board" ref={canOrganize ? previewBoard : undefined} aria-label="Git 仓库清单" onCopy={copyFocusedBranch}
+        onScroll={desktopWorkbench && !filtering ? e => { lastUnfilteredScroll.current = e.currentTarget.scrollTop; } : undefined}>
         {error && <Alert type="error" showIcon title={error} action={<Button size="small" onClick={() => void refresh()}>重试</Button>} />}
         {!error && !board && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="读取本地仓库…" />}
         {!!board && !allRows.length && !browserPreview && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有仓库">
           <Button type="primary" onClick={() => void addRepository()}>添加本地 Git 仓库</Button>
         </Empty>}
-        {!!board && !visible.length && (browserPreview || !!allRows.length) && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={allRows.length ? '没有符合当前条件的仓库' : '还没有仓库'}>
-          {!!allRows.length && <Button onClick={() => { setStatus('all'); setQuery(''); }}>清除筛选</Button>}
+        {!!board && !visible.length && (browserPreview || !!allRows.length) && <Empty
+          className={desktopWorkbench ? 'empty-result' : undefined}
+          image={desktopWorkbench ? <DesktopGlyph name={term ? 'search' : status} /> : Empty.PRESENTED_IMAGE_SIMPLE}
+          description={allRows.length ? '没有符合当前条件的仓库' : '还没有仓库'}>
+          {!!allRows.length && <Button onClick={() => {
+            setStatus('all');
+            setQuery('');
+            if (desktopWorkbench) search.current?.focus({ preventScroll:true });
+          }}>清除筛选</Button>}
         </Empty>}
-        {visible.map(g => <GroupTable key={g.id} group={g} opened={!closed.has(g.id)} toggleGroup={toggle} showDetails={setSelected} openExternal={openExternal} terminalName={terminalName} checkedAt={board.checkedAt} onDelete={requestDelete} organizer={organizer} polished={visual === 'k'} entryRowId={entryRowId} />)}
+        <BranchNotice.Provider value={setNotice}>
+          <BoardQuery.Provider value={desktopWorkbench ? term : ''}>
+            {visible.map(g => <GroupTable key={g.id} group={g} term={desktopWorkbench ? term : ''} opened={!collapsed.has(g.id)} toggleGroup={toggle} showDetails={setActiveRow} openExternal={openExternal} terminalName={terminalName} checkedAt={board.checkedAt} onDelete={requestDelete} organizer={organizer} polished={visual === 'k'} entryRowId={entryRowId} onRowFocus={setFocusedRepo} onCopyGroup={!browserPreview && api?.copyWorktreeOverview ? copyGroup : undefined}
+              onCopyRepository={!browserPreview && api?.copyWorktreeOverview ? copyRepository : undefined} />)}
+          </BoardQuery.Provider>
+        </BranchNotice.Provider>
       </div>
       <footer className="footer">
-        <span>{board ? '上次检查 ' + new Date(board.checkedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '尚未检查'}</span>
+        <span>{desktopWorkbench && <DesktopGlyph name="clock" />}{board ? '上次检查 ' + new Date(board.checkedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '尚未检查'}</span>
         <span className={notice?.error ? 'footer-notice error' : 'footer-notice'} role="status">
           {notice?.message || (abPreview ? 'A/B 预览 · 仅样例数据' : browserPreview ? 'Ego 调试预览 · 仅本机只读' : '')}
         </span>
+        {desktopWorkbench && !notice?.message && <span className="row-shortcuts" aria-hidden="true">
+          <span><kbd>↑</kbd><kbd>↓</kbd>浏览</span>
+          <span className="context-shortcut">
+            <span className="search-shortcut"><kbd>⌘ F</kbd>搜索仓库</span>
+            <span className="tree-shortcut"><kbd>←</kbd><kbd>→</kbd>收放工作树</span>
+            <span className="parent-shortcut"><kbd>←</kbd>返回仓库</span>
+          </span>
+          <span className="copy-shortcut"><kbd>⌘ C</kbd>复制分支</span>
+          <span><kbd>↵</kbd>详情</span>
+        </span>}
         {!!board && <Dropdown trigger={['click']} menu={{
           selectable: true, selectedKeys: [effectiveOverride],
           items: [{ key: 'auto', label: '自动检测' }, { type: 'divider' },
             ...terminalOptions.map(({ id, label }) => ({ key: id, label }))],
           onClick: ({ key }) => { setTerminalOverride(key); localStorage.setItem('gitboard-terminal', key); },
         }}>
-          <Button size="small" type="text" className="footer-terminal" icon={<CodeOutlined />}
+          <Button size="small" type="text" className="footer-terminal" icon={desktopWorkbench ? <DesktopGlyph name="terminal" /> : <CodeOutlined />}
             aria-label={'默认终端：' + terminalName}>终端：{terminalName} <DownOutlined /></Button>
         </Dropdown>}
       </footer>
@@ -800,7 +1059,7 @@ function App() {
         {deleteTarget && <><p className="details-path">{deleteTarget.path}</p>
           <p>{deleteTarget.missing
             ? '确认目录确实不存在后，只清理这一条 Git 工作树登记，不会删除分支或其他工作树。'
-            : '删除整个工作目录及其 Git 登记。保留本地分支和所有已提交的改动，不检查远端。'}</p>
+            : '删除整个工作目录及其 Git 登记，不检查远端，也不会删除本地分支。'}</p>
           {inspectingDelete && <p role="status">正在读取删除清单…</p>}
           {deletePlan && !deleteTarget.missing && <section className="delete-plan" aria-label="删除清单">
             <strong>也会一起删除的本地内容</strong>
@@ -823,9 +1082,17 @@ function App() {
             </>}
             action={!deletePlan && !inspectingDelete && <Button size="small" onClick={inspectAgain}>重新检查</Button>} />}</>}
       </Modal>
-      <Drawer title={selected?.name ?? '详细信息'} open={!!selected} onClose={() => setSelected(null)} size={360}>
-        {selected && <div className="details">
-          <div className="details-path">{selected.path}</div>
+      <Drawer rootClassName={desktopWorkbench ? 'desktop-inspector' : undefined} title={desktopWorkbench && selected
+        ? <span className="inspector-title"><DesktopGlyph name={selected.tree ? 'tree' : 'repo'} />{selected.name}</span>
+        : selected?.name ?? '详细信息'} open={!!activeRow} size={desktopWorkbench ? 408 : 360}
+        onClose={() => {
+          if (desktopWorkbench && activeRow) setExitingRow(activeRow);
+          setActiveRow(null);
+        }}
+        afterOpenChange={open => { if (!open) setExitingRow(null); }}>
+        {selected && <div className="details" data-desktop={desktopWorkbench || undefined}>
+          <div className="details-path">{desktopWorkbench && <DesktopGlyph name="location" />}<span>{desktopWorkbench ? selected.path.split('/').map((part, i) =>
+            <React.Fragment key={i}>{i > 0 && <><wbr />/</>}{part}</React.Fragment>) : selected.path}</span></div>
           <div className="details-actions">
             <Dropdown trigger={['click']} menu={{
               items: (board?.gitClients || []).map(client => ({
@@ -834,18 +1101,23 @@ function App() {
               })),
               onClick: ({ key }) => openExternal(selected.tree ? selected : selected.mainTree, key),
             }}>
-              <Button size="small" icon={<ExportOutlined />}>用 Git 客户端打开 <DownOutlined /></Button>
+              <Button size="small" icon={desktopWorkbench ? <DesktopGlyph name="external" /> : <ExportOutlined />}>用 Git 客户端打开 {desktopWorkbench ? <DesktopGlyph name="down" /> : <DownOutlined />}</Button>
             </Dropdown>
-            <Button size="small" icon={<CodeOutlined />} onClick={() => openExternal(selected.tree ? selected : selected.mainTree, 'terminal')}>在 {terminalName} 打开</Button>
-            <Button size="small" onClick={() => navigator.clipboard.writeText(selected.path)}>复制完整路径</Button>
+            <Button size="small" icon={desktopWorkbench ? <DesktopGlyph name="terminal" /> : <CodeOutlined />} onClick={() => openExternal(selected.tree ? selected : selected.mainTree, 'terminal')}>在 {terminalName} 打开</Button>
+            <Button size="small" icon={desktopWorkbench ? <DesktopGlyph name="copy" /> : undefined} onClick={() => navigator.clipboard.writeText(selected.path)}>复制完整路径</Button>
           </div>
-          <section><h3>当前分支</h3><Branch row={selected} /></section>
-          <section><h3>状态</h3><Status row={selected} /></section>
-          {!selected.tree && <><section><h3>最近提交</h3>{selected.commit.subject || '没有提交信息'}</section>
-          <section><h3>工作树 · {selected.trees.length}</h3>
-            {selected.trees.map(t => <div className="details-tree" key={t.path}><span>{t.isMain ? '主工作树' : t.path.split('/').pop()}</span><code>{t.branch}</code></div>)}
+          <section className="details-branch"><h3>当前分支</h3><Branch row={selected} full={desktopWorkbench} /></section>
+          <section className="details-status"><h3>{desktopWorkbench && !selected.tree && selected.trees.length > 1 ? '仓库状态 · 全部工作树' : '状态'}</h3><Status row={selected} detail /></section>
+          {!selected.tree && <><section className="details-commit"><h3>{desktopWorkbench && <DesktopGlyph name="commit" />}最近提交
+            {desktopWorkbench && selected.commit.date && <time>{time(selected.commit.date, board.checkedAt)}</time>}
+          </h3>{selected.commit.subject || '没有提交信息'}</section>
+          <section className="details-worktrees"><h3>{desktopWorkbench && <DesktopGlyph name="tree" />}工作树 · {selected.trees.length}</h3>
+            {selected.trees.map(t => <div className="details-tree" key={t.path}><span title={t.path}>{desktopWorkbench && <DesktopGlyph name={t.isMain ? 'home' : 'tree'} />}{t.isMain ? '主工作树' : t.path.split('/').pop()}</span><code>{t.branch}</code>
+              {desktopWorkbench && (t.staged + t.unstaged + t.untracked > 0) &&
+                <b className="tree-changes">未提交 {t.staged + t.unstaged + t.untracked}</b>}
+            </div>)}
           </section></>}
-          <section><h3>远端引用</h3><p className="muted">领先 / 落后基于已读取的本地上游引用，不代表实时远端。</p></section>
+          <section><h3>{desktopWorkbench && <DesktopGlyph name="remote" />}远端引用</h3><p className="muted">领先 / 落后基于已读取的本地上游引用，不代表实时远端。</p></section>
         </div>}
       </Drawer>
     </main>

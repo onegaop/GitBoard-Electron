@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, clipboard } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -109,6 +109,16 @@ ipcMain.handle('board:snapshot', (event, force) => {
     if (e.code === 'ENOENT') throw new Error('未找到 SwiftUI GitBoard 的仓库配置');
     throw new Error('无法读取 GitBoard 仓库配置');
   });
+});
+ipcMain.handle('board:copy-worktree-overview', (event, text) => {
+  if (!validSender(event)) throw new Error('Unknown frame');
+  if (typeof text !== 'string' || !text.trim()) throw new Error('无效的工作树概况');
+  clipboard.writeText(text);
+});
+ipcMain.handle('board:copy-branch', (event, branch) => {
+  if (!validSender(event)) throw new Error('Unknown frame');
+  if (typeof branch !== 'string' || !branch || /[\s\0]/.test(branch)) throw new Error('无效的分支名');
+  clipboard.writeText(branch);
 });
 ipcMain.handle('board:add-repository', async event => {
   if (!validSender(event)) throw new Error('Unknown frame');
@@ -237,7 +247,10 @@ ipcMain.handle('board:open', async (event, target, tool, selectedTerminal) => {
 function createWindow() {
   const window = new BrowserWindow({
     title: 'GitBoard Electron', width: 1340, height: 860, minWidth: 730, minHeight: 520,
-    show: false, titleBarStyle: 'hiddenInset', backgroundColor: '#edf0f5',
+    show: false, titleBarStyle: 'hiddenInset',
+    ...(process.platform === 'darwin'
+      ? { vibrancy: 'titlebar', visualEffectState: 'followWindow', backgroundColor: '#00000000' }
+      : { backgroundColor: '#edf0f5' }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true,
       nodeIntegration: false, webSecurity: true, spellcheck: false,

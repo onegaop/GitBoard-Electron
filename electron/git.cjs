@@ -38,6 +38,7 @@ function parseWorktrees(raw) {
       tree = { path: entry.slice(9), isMain: out.length === 0, detached: false, bare: false, locked: false, prunable: false };
       out.push(tree);
     } else if (tree) {
+      if (/^HEAD (?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(entry)) tree.head = entry.slice(5);
       if (entry.startsWith('branch ')) tree.branch = entry.slice(7).replace(/^refs\/heads\//, '');
       if (entry === 'detached') tree.detached = true;
       if (entry === 'bare') tree.bare = true;

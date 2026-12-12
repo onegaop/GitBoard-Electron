@@ -1,6 +1,9 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('gitBoard', Object.freeze({
+  nativeTitlebar: process.platform === 'darwin',
+  copyWorktreeOverview: text => ipcRenderer.invoke('board:copy-worktree-overview', text),
+  copyBranch: branch => ipcRenderer.invoke('board:copy-branch', branch),
   addRepository: () => ipcRenderer.invoke('board:add-repository'),
   snapshot: (force = false) => ipcRenderer.invoke('board:snapshot', force === true),
   open: (path, action, terminal) => ipcRenderer.invoke('board:open', path, action, terminal),
