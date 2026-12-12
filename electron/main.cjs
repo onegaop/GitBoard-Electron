@@ -5,7 +5,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { collectBoard, fetchRegistered, resolveRepository } = require('./git.cjs');
+const { collectBoard, collectRepo, fetchRegistered, resolveRepository } = require('./git.cjs');
 const { listTerminals, resolveTerminal } = require('./terminals.cjs');
 const { CLIENTS, detectGitClients, publicGitClients, gitLaunch } = require('./git-clients.cjs');
 
@@ -163,6 +163,18 @@ ipcMain.handle('board:fetch', event => {
   if (!validSender(event)) throw new Error('Unknown frame');
   return triggerRemoteFetch();
 });
+async function refreshRemovalRepository(repo) {
+  // A full scan started before deletion can finish with the old registration.
+  if (pending) await pending.catch(() => {});
+  const refreshed = await collectRepo(repo, remotePrefs.lastFetch[repo.id] ?? repo.fetchAt, { strict: true });
+  if (pending) await pending.catch(() => {});
+  latest = { ...latest, groups: latest.groups.map(group => {
+    if (!group.repos.some(item => item.id === repo.id && item.path === repo.path)) return group;
+    return { ...group, repos: group.repos.map(item =>
+      item.id === repo.id && item.path === repo.path ? { ...refreshed, checkedAt: Date.now() } : item) };
+  }) };
+  return { repo: refreshed, data: publicBoard(latest) };
+}
 let removalInFlight = false;
 async function runWorktreeRemoval(event, repoId, target, missing, inspecting, token) {
   if (!validSender(event)) throw new Error('Unknown frame');
@@ -172,12 +184,15 @@ async function runWorktreeRemoval(event, repoId, target, missing, inspecting, to
     return { ok: false, message: '无效的工作树或删除清单' };
   }
   removalInFlight = true;
+  let registered;
   try {
-    const state = await readBoard(true);
-    const repo = state.groups.flatMap(g => g.repos).find(r => r.id === repoId);
-    const tree = repo?.trees.find(t => t.path === target);
+    const state = await readBoard(false);
+    registered = state.groups.flatMap(g => g.repos).find(r => r.id === repoId);
+    if (!registered) return { ok: false, message: '仓库已不在看板上' };
+    const { repo, data } = await refreshRemovalRepository(registered);
+    const tree = repo.trees.find(t => t.path === target);
     if (!tree || tree.isMain || tree.locked || tree.error || tree.missing !== missing || (missing && !tree.prunable)) {
-      return { ok: false, message: '工作树已变化或不是可删除的附属工作树，请刷新再试' };
+      return { ok: false, message: '工作树已变化或不是可删除的附属工作树，已重新检查此仓库', data };
     }
     const helper = path.join(app.isPackaged ? process.resourcesPath : path.dirname(entry), 'gitboard-remove-worktree');
     const action = (inspecting ? 'inspect' : 'remove') + (missing ? '-missing' : '');
@@ -189,14 +204,15 @@ async function runWorktreeRemoval(event, repoId, target, missing, inspecting, to
           try { resolve(JSON.parse(stdout)); } catch (e) { reject(e); }
         });
     });
-    if (!result.ok) return { ok: false, message: String(result.message), dirty: result.dirty, planChanged: result.planChanged === true };
-    if (inspecting) return { ok: true, plan: result.plan };
-    // A scan started during removal may contain the old registration.
-    if (pending) await pending.catch(() => {});
-    const data = await readBoard(true).then(publicBoard).catch(() => null);
-    return { ok: true, message: String(result.message), data };
+    if (inspecting && result.ok) return { ok: true, plan: result.plan };
+    const updated = await refreshRemovalRepository(registered).catch(() => null);
+    if (!result.ok) return { ok: false, message: String(result.message), dirty: result.dirty,
+      planChanged: result.planChanged === true, data: updated?.data ?? data };
+    return { ok: true, message: String(result.message), data: updated?.data ?? null };
   } catch {
-    return { ok: false, message: inspecting ? '无法读取删除清单，请刷新后重试' : '无法确认删除结果，请刷新后检查工作树' };
+    const updated = registered && await refreshRemovalRepository(registered).catch(() => null);
+    return { ok: false, data: updated?.data ?? null,
+      message: inspecting ? '无法读取删除清单，请刷新后重试' : '无法确认删除结果，请检查工作树' };
   } finally { removalInFlight = false; }
 }
 ipcMain.handle('board:inspect-worktree-removal', (event, repoId, target, missing) =>

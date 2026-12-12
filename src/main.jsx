@@ -1060,6 +1060,7 @@ function App() {
           <p>{deleteTarget.missing
             ? '确认目录确实不存在后，只清理这一条 Git 工作树登记，不会删除分支或其他工作树。'
             : '删除整个工作目录及其 Git 登记，不检查远端，也不会删除本地分支。'}</p>
+          {deletePlan?.preservesDetachedHistory && <p>删除前会把游离 HEAD 的提交保留在此仓库的恢复引用（<code>refs/gitboard/recovery/…</code>），不会创建或删除分支。</p>}
           {inspectingDelete && <p role="status">正在读取删除清单…</p>}
           {deletePlan && !deleteTarget.missing && <section className="delete-plan" aria-label="删除清单">
             <strong>也会一起删除的本地内容</strong>

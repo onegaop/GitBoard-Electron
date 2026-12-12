@@ -9,7 +9,6 @@ enum WorktreeRemovalService {
         case staleRecoveryRequired
         case staleCleanupFailed
         case primary
-        case detached
         case detachedHistoryUnverified
         case detachedRecoveryFailed
         case dirty(tracked: Int, untracked: Int, ignored: Int, paths: [String] = [])
@@ -26,7 +25,6 @@ enum WorktreeRemovalService {
             case .staleRecoveryRequired: "登记未自动恢复，已保留恢复备份"
             case .staleCleanupFailed: "失联登记已移除，但元数据清理未完成"
             case .primary: "主工作树不可删除"
-            case .detached: "游离 HEAD（目录存在），不可删除"
             case .detachedHistoryUnverified: "无法核验工作树的本地历史"
             case .detachedRecoveryFailed: "无法保留工作树的本地提交，未清理"
             case let .dirty(tracked, untracked, ignored, _):
@@ -57,7 +55,7 @@ enum WorktreeRemovalService {
         let inode: ino_t
     }
 
-    private struct StaleHistory: Equatable {
+    private struct WorktreeHistory: Equatable {
         let headLog: Data?
         let previousHead: Data?
         let commits: Set<String>
@@ -65,7 +63,15 @@ enum WorktreeRemovalService {
 
     private enum RetainedHistory: Equatable {
         case localBranch
-        case stale(StaleHistory)
+        case detached(WorktreeHistory)
+        case stale(WorktreeHistory)
+
+        var privateHistory: WorktreeHistory? {
+            switch self {
+            case .localBranch: nil
+            case let .detached(history), let .stale(history): history
+            }
+        }
     }
 
     struct RemovalItem: Codable, Equatable {
@@ -76,6 +82,7 @@ enum WorktreeRemovalService {
     struct RemovalPlan: Codable {
         let token: String
         let items: [RemovalItem]
+        let preservesDetachedHistory: Bool
     }
 
     private struct ReviewedItem: Equatable {
@@ -96,13 +103,13 @@ enum WorktreeRemovalService {
             if let record = staleRecord {
                 fields += [record.path, "\(record.device):\(record.inode)"]
             }
-            if case let .stale(history) = history {
+            if let history = history.privateHistory {
                 fields += [history.headLog?.base64EncodedString() ?? "", history.previousHead?.base64EncodedString() ?? ""]
             }
             fields += ignored.flatMap { [$0.item.path, $0.item.kind, $0.stamp] }
             let data = Data(fields.joined(separator: "\0").utf8)
             return RemovalPlan(token: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-                               items: ignored.map(\.item))
+                               items: ignored.map(\.item), preservesDetachedHistory: tree.detached && staleRecord == nil)
         }
 
         var permission: State { staleRecord == nil ? .eligible : .staleRecordEligible }
@@ -144,15 +151,18 @@ enum WorktreeRemovalService {
             // Recheck the directory, HEAD, index and named branch before removing the worktree.
             let current = try verifyLocal(repo: repo, worktree: worktree)
             guard checked == current else { return .planChanged }
-            if let record = current.staleRecord {
-                if case let .stale(history) = current.history {
-                    // The worktree reflog can be the last reference to unpublished commits,
-                    // regardless of whether the last HEAD was attached or detached.
-                    guard (try? preserveStaleCommits(history, at: current.primaryPath)) == true else {
-                        return .detachedRecoveryFailed
-                    }
+            // A detached checkout or a stale record's reflog can be the last reference
+            // to unpublished commits. Keep them in the repository before removing it.
+            if let history = current.history.privateHistory {
+                guard (try? preserveWorktreeCommits(history, at: current.primaryPath)) == true else {
+                    return .detachedRecoveryFailed
                 }
+            }
+            if let record = current.staleRecord {
                 return removeVerifiedStaleRecord(record, target: current)
+            }
+            if current.tree.detached {
+                guard try verifyLocal(repo: repo, worktree: worktree) == current else { return .planChanged }
             }
             let result = try git(current.primaryPath, ["worktree", "remove", "--", current.tree.path], timeout: 20)
             return result.succeeded ? .eligible : .gitRefused
@@ -178,12 +188,12 @@ enum WorktreeRemovalService {
         if tree.prunable || !FileManager.default.fileExists(atPath: tree.path) {
             guard tree.prunable, parentProvesPathAbsent(tree.path) else { throw Refusal.state(.unavailable) }
             let primary = trees[0].path
-            let record = try verifyStaleRecord(tree, primaryPath: primary)
+            let record = try verifyWorktreeRecord(tree, primaryPath: primary)
             guard tree.detached || tree.branch.hasPrefix("refs/heads/") else {
                 throw Refusal.state(.unavailable)
             }
-            let history = try readStaleHistory(recordPath: record.path, tree: tree)
-            guard try hasAllStaleCommits(history, at: primary) else {
+            let history = try readWorktreeHistory(recordPath: record.path, tree: tree)
+            guard try hasAllWorktreeCommits(history, at: primary) else {
                 throw Refusal.state(.detachedHistoryUnverified)
             }
             // This removes only a registration for a provably absent directory.
@@ -191,8 +201,8 @@ enum WorktreeRemovalService {
             return VerifiedTarget(tree: tree, history: .stale(history),
                                   primaryPath: primary, staleRecord: record, ignored: [], checkoutStamp: "")
         }
-        guard !tree.detached, tree.branch.hasPrefix("refs/heads/") else {
-            throw Refusal.state(.detached)
+        guard tree.detached || tree.branch.hasPrefix("refs/heads/") else {
+            throw Refusal.state(.unavailable)
         }
         let top = try git(tree.path, ["rev-parse", "--show-toplevel"])
         guard top.succeeded, standardized(top.text.trimmingCharacters(in: .newlines)) == path else {
@@ -206,8 +216,10 @@ enum WorktreeRemovalService {
         else { throw Refusal.state(.unavailable) }
         let head = try git(tree.path, ["symbolic-ref", "--quiet", "HEAD"])
         let commit = try git(tree.path, ["rev-parse", "--verify", "HEAD"])
-        guard head.succeeded, commit.succeeded, head.text.trimmingCharacters(in: .newlines) == tree.branch,
-              commit.text.trimmingCharacters(in: .newlines) == tree.commit
+        let headMatches = tree.detached
+            ? head.code == 1 && head.output.isEmpty && tree.branch.isEmpty
+            : head.succeeded && head.text.trimmingCharacters(in: .newlines) == tree.branch
+        guard headMatches, commit.succeeded, commit.text.trimmingCharacters(in: .newlines) == tree.commit
         else { throw Refusal.state(.unavailable) }
         let status = try git(tree.path, ["status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all", "--ignore-submodules=none"])
         guard status.succeeded else { throw Refusal.state(.unavailable) }
@@ -247,8 +259,20 @@ enum WorktreeRemovalService {
         guard lstat(tree.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
             throw Refusal.state(.unavailable)
         }
-        return VerifiedTarget(tree: tree, history: .localBranch,
-                              primaryPath: trees[0].path, staleRecord: nil,
+        let primary = trees[0].path
+        let history: RetainedHistory
+        if tree.detached {
+            let record = try verifyWorktreeRecord(tree, primaryPath: primary)
+            let snapshot = try readWorktreeHistory(recordPath: record.path, tree: tree)
+            guard try hasAllWorktreeCommits(snapshot, at: primary) else {
+                throw Refusal.state(.detachedHistoryUnverified)
+            }
+            history = .detached(snapshot)
+        } else {
+            history = .localBranch
+        }
+        return VerifiedTarget(tree: tree, history: history,
+                              primaryPath: primary, staleRecord: nil,
                               ignored: ignored.sorted { $0.item.path < $1.item.path },
                               checkoutStamp: "\(info.st_dev):\(info.st_ino)")
     }
@@ -267,7 +291,7 @@ enum WorktreeRemovalService {
         return ReviewedItem(item: RemovalItem(path: entry, kind: kind), stamp: stamp)
     }
 
-    private static func hasAllStaleCommits(_ history: StaleHistory, at path: String) throws -> Bool {
+    private static func hasAllWorktreeCommits(_ history: WorktreeHistory, at path: String) throws -> Bool {
         let ids = history.commits.sorted()
         let input = Data((ids.joined(separator: "\n") + "\n").utf8)
         let result = try git(path, ["cat-file", "--batch-check=%(objectname) %(objecttype)"], input: input)
@@ -275,7 +299,7 @@ enum WorktreeRemovalService {
             == ids.map { $0 + " commit" }
     }
 
-    private static func preserveStaleCommits(_ history: StaleHistory, at path: String) throws -> Bool {
+    private static func preserveWorktreeCommits(_ history: WorktreeHistory, at path: String) throws -> Bool {
         let prefix = "refs/gitboard/recovery/" + UUID().uuidString.lowercased() + "/"
         let creates = history.commits.sorted().map { "create " + prefix + $0 + " " + $0 }
         let commands = ["start"] + creates + ["prepare", "commit"]
@@ -283,7 +307,7 @@ enum WorktreeRemovalService {
         return try git(path, ["update-ref", "--stdin"], input: input).succeeded
     }
 
-    private static func readStaleHistory(recordPath: String, tree: RegisteredTree) throws -> StaleHistory {
+    private static func readWorktreeHistory(recordPath: String, tree: RegisteredTree) throws -> WorktreeHistory {
         let failure = Refusal.state(.detachedHistoryUnverified)
         let commit = tree.commit
         let expectedHead = tree.detached ? commit : "ref: " + tree.branch
@@ -350,7 +374,7 @@ enum WorktreeRemovalService {
                 throw failure
             }
         }
-        return StaleHistory(headLog: log, previousHead: previous, commits: commits)
+        return WorktreeHistory(headLog: log, previousHead: previous, commits: commits)
     }
 
     private static func boundedRecordFile(_ path: String, maxBytes: Int) -> Data? {
@@ -412,7 +436,7 @@ enum WorktreeRemovalService {
         return metadata
     }
 
-    private static func verifyStaleRecord(_ tree: RegisteredTree, primaryPath: String) throws -> Record {
+    private static func verifyWorktreeRecord(_ tree: RegisteredTree, primaryPath: String) throws -> Record {
         let commonDirResult = try git(primaryPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
         guard commonDirResult.succeeded, commonDirResult.text.hasPrefix("/"),
               let commonDir = physicalPath(commonDirResult.text.trimmingCharacters(in: .newlines)) else {
@@ -498,7 +522,7 @@ enum WorktreeRemovalService {
 
     private static func staleHistoryUnchanged(_ target: VerifiedTarget, at path: String) -> Bool {
         guard case let .stale(history) = target.history else { return true }
-        return (try? readStaleHistory(recordPath: path, tree: target.tree)) == history
+        return (try? readWorktreeHistory(recordPath: path, tree: target.tree)) == history
     }
 
     private static func parseWorktrees(_ data: Data) -> [RegisteredTree] {

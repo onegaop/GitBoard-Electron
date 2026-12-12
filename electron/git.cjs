@@ -102,10 +102,11 @@ function flags(trees, fetchAt) {
     trees.every(t => t.upstream && t.divergent && fetchAt) };
 }
 
-async function collectRepo(repo, fetchAt) {
+async function collectRepo(repo, fetchAt, { strict = false } = {}) {
   let list;
   try { list = parseWorktrees(await git(repo.path, 'worktree', 'list', '--porcelain', '-z')); }
-  catch { list = []; }
+  catch (error) { if (strict) throw error; list = []; }
+  if (!list.length && strict) throw new Error("Git returned no worktrees");
   if (!list.length) list = [{ path: repo.path, isMain: true, branch: '—' }];
   const primary = list[0];
   const [trees, commit] = await Promise.all([
@@ -203,4 +204,4 @@ async function fetchRegistered(groups) {
   return report;
 }
 
-module.exports = { collectBoard, resolveRepository, fetchRegistered, parseWorktrees, parseStatus, sections, flags, queue };
+module.exports = { collectBoard, collectRepo, resolveRepository, fetchRegistered, parseWorktrees, parseStatus, sections, flags, queue };

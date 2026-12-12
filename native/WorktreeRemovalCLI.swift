@@ -18,10 +18,10 @@ struct WorktreeRemovalCLI {
             plan = nil
         }
         let ok = state == (stale ? .staleRecordEligible : .eligible)
-        let message = ok && !inspecting ? (stale ? "已删除失联工作树登记，分支保留" : "已删除工作树，分支保留") : state.label
+        let message = ok && !inspecting ? (stale ? "已删除失联工作树登记，分支保留" : "已删除工作树，已提交内容保留") : state.label
         var payload: [String: Any] = ["ok": ok, "message": message, "planChanged": state == .planChanged]
         if let plan {
-            payload["plan"] = ["token": plan.token, "items": plan.items.map { ["path": $0.path, "kind": $0.kind] }] as [String: Any]
+            payload["plan"] = ["token": plan.token, "items": plan.items.map { ["path": $0.path, "kind": $0.kind] }, "preservesDetachedHistory": plan.preservesDetachedHistory] as [String: Any]
         }
         if case let .dirty(tracked, untracked, ignored, paths) = state {
             payload["dirty"] = ["tracked": tracked, "untracked": untracked, "ignored": ignored, "paths": paths] as [String: Any]

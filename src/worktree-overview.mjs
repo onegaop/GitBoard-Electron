@@ -1,10 +1,9 @@
 export function deletionBlock(tree) {
   if (tree.isMain) return '主工作树不可删除';
   if (tree.locked) return '工作树已锁定';
-  if (tree.missing && tree.prunable && !tree.error) return null;
-  if (tree.error || tree.missing) return '无法确认目录缺失';
-  if (tree.detached) return '游离 HEAD（目录存在），不可删除';
-  if (tree.conflicts || tree.changed) return '存在本地改动';
+  if (tree.error || (tree.missing && !tree.prunable)) return '目录或状态无法核验';
+  if (tree.missing && tree.prunable) return null;
+  if (tree.conflicts || tree.staged || tree.unstaged || tree.untracked || tree.changed) return '存在本地改动';
   return null;
 }
 
