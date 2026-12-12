@@ -22,6 +22,12 @@ const egoPreview = import.meta.env.DEV && import.meta.env.MODE === 'ego';
 const browserPreview = abPreview || egoPreview;
 const canOrganize = abPreview || !browserPreview;
 const desktopWorkbench = !browserPreview && Boolean(window.gitBoard);
+const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+const appearanceOptions = [
+  { key: 'system', label: '跟随系统', glyph: 'system' },
+  { key: 'light', label: '浅色', glyph: 'sun' },
+  { key: 'dark', label: '深色', glyph: 'moon' },
+];
 const fixtureCase = abPreview ? new URLSearchParams(location.search).get('qa') : null;
 const layoutKey = abPreview ? previewLayoutKey + '-taste-lab' + (fixtureCase ? ':' + fixtureCase : '') : localLayoutKey;
 if (canOrganize) {
@@ -344,7 +350,7 @@ function navigateRow(e, record, showDetails) {
   }
 }
 
-const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleGroup, showDetails, openExternal, terminalName, checkedAt, onDelete, organizer, polished, entryRowId, onRowFocus, onCopyGroup, onCopyRepository }) {
+const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleGroup, showDetails, openExternal, gitClient, terminalName, checkedAt, onDelete, organizer, polished, entryRowId, onRowFocus, onCopyGroup, onCopyRepository }) {
   const [expanded, setExpanded] = useState(() => organizer ? [...organizer.expanded.current] : []);
   const [shownClean, setShownClean] = useState(() => new Set(organizer?.clean.current));
   const cleanMemory = organizer?.clean;
@@ -419,19 +425,19 @@ const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleG
               disabled={abPreview} title={abPreview ? '样例预览，不会删除工作树' : undefined}
               onClick={() => onDelete(r)}>删除</Button>}
       </div> },
-    { title: '操作', key: 'actions', width: onCopyRepository ? 168 : 132, shouldCellUpdate: (r, p) => r !== p, render: (_, r) => {
+    { title: '操作', key: 'actions', width: onCopyRepository ? 168 : 132, render: (_, r) => {
       if (r.cleanFold) return null;
       const t = r.tree ? r : r.mainTree;
       const unavailable = t.missing || !!t.error;
       return <div className="actions">
         {onCopyRepository && !r.tree && icon('复制仓库概况：' + r.name, desktopWorkbench ? desktopIcons.copy : CopyOutlined, () => void onCopyRepository(r))}
-        {icon('在 SourceTree 打开', desktopWorkbench ? desktopIcons.external : ExportOutlined, () => openExternal(t, 'sourcetree'), unavailable, '双击行')}
+        {icon(gitClient ? '在 ' + gitClient.label + ' 打开' : '未检测到 Git 客户端', desktopWorkbench ? desktopIcons.external : ExportOutlined, () => openExternal(t, gitClient.id), unavailable || !gitClient, '双击行')}
         {icon('在 ' + terminalName + ' 打开', desktopWorkbench ? desktopIcons.terminal : CodeOutlined, () => openExternal(t, 'terminal'), unavailable, '聚焦后按 Enter')}
         {icon('在 Finder 显示', desktopWorkbench ? desktopIcons.folder : FolderOpenOutlined, () => openExternal(t, 'finder'), unavailable, '聚焦后按 Enter')}
         {icon('查看详情', desktopWorkbench ? desktopIcons.inspector : InfoCircleOutlined, () => showDetails(r), false, '聚焦后按 Enter')}
       </div>;
     }},
-  ], [showDetails, openExternal, terminalName, checkedAt, toggleClean, onDelete, onCopyRepository, organizer?.enabled, organizer?.start, organizer?.end]);
+  ], [showDetails, openExternal, gitClient, terminalName, checkedAt, toggleClean, onDelete, onCopyRepository, organizer?.enabled, organizer?.start, organizer?.end]);
 
   // Measure event-to-DOM mutation and next animation callback separately.
   // Neither metric is advertised as physical screen presentation time.
@@ -517,8 +523,8 @@ const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleG
           } : {}),
           'data-default-tree-rows': r.defaultTreeRows ?? r.children?.length,
           onDoubleClick: e => {
-            if (!r.cleanFold && !e.target.closest?.('button, a, input, [role="button"]')) {
-              openExternal(r.tree ? r : r.mainTree, 'sourcetree');
+            if (gitClient && !r.cleanFold && !e.target.closest?.('button, a, input, [role="button"]')) {
+              openExternal(r.tree ? r : r.mainTree, gitClient.id);
             }
           },
         })}
@@ -660,6 +666,14 @@ function App() {
   };
   const remoteAuto = board?.remote?.auto === true;
   const remoteInterval = board?.remote?.intervalMinutes ?? 15;
+  const [preferredClient, setPreferredClient] = useState(() => localStorage.getItem('gitboard-client') || 'auto');
+  const clients = board?.gitClients || [];
+  const chosenClient = clients.find(client => client.installed && client.id === preferredClient);
+  const gitClient = desktopWorkbench ? chosenClient || clients.find(client => client.installed)
+    : { id: 'sourcetree', label: 'SourceTree' };
+  const gitClientItems = clients.map(({ id, label, installed }) => ({
+    key: id, label: installed ? label : label + '（未安装）', disabled: !installed,
+  }));
   const [terminalOverride, setTerminalOverride] = useState(() => localStorage.getItem('gitboard-terminal') || 'inherit');
   const terminalOptions = board?.terminal?.options || [];
   const selectedTerminal = terminalOptions.find(item => item.id === terminalOverride);
@@ -668,10 +682,20 @@ function App() {
     ? terminalOptions.find(option => option.id !== 'custom')
     : board?.terminal?.active;
   const terminalName = selectedTerminal?.label || activeTerminal?.label || 'Terminal';
-  const [dark, setDark] = useState(() => {
+  const [appearance, setAppearance] = useState(() => {
     const stored = localStorage.getItem('gitboard-theme');
-    return stored ? stored === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    if (stored === 'light' || stored === 'dark') return stored;
+    return desktopWorkbench ? 'system' : systemTheme.matches ? 'dark' : 'light';
   });
+  const [systemDark, setSystemDark] = useState(systemTheme.matches);
+  useEffect(() => {
+    const sync = () => setSystemDark(systemTheme.matches);
+    systemTheme.addEventListener('change', sync);
+    sync();
+    return () => systemTheme.removeEventListener('change', sync);
+  }, []);
+  const dark = appearance === 'system' ? systemDark : appearance === 'dark';
+  const currentAppearance = appearanceOptions.find(option => option.key === appearance);
   const search = useRef(null);
   const openExternal = useCallback(async (tree, target) => {
     if (tree.missing || tree.error) {
@@ -736,8 +760,10 @@ function App() {
   }, [query]);
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    localStorage.setItem('gitboard-theme', dark ? 'dark' : 'light');
   }, [dark]);
+  useEffect(() => {
+    localStorage.setItem('gitboard-theme', appearance);
+  }, [appearance]);
   useEffect(() => {
     function onKey(e) {
       if (e.defaultPrevented || e.isComposing || activeRow || newGroup !== null || deleteTarget || manualFetchConfirm) return;
@@ -987,7 +1013,16 @@ function App() {
           </Dropdown>}
           {organizer && !browserPreview && icon('添加仓库', desktopWorkbench ? desktopIcons.add : PlusOutlined, () => void addRepository())}
           {organizer && icon('新建分组', desktopWorkbench ? desktopIcons.groupAdd : FolderAddOutlined, () => { setGroupError(''); setNewGroup(''); })}
-          {icon(dark ? '浅色模式' : '深色模式', desktopWorkbench ? (dark ? desktopIcons.sun : desktopIcons.moon) : dark ? SunOutlined : MoonOutlined, () => setDark(d => !d))}
+          {desktopWorkbench ? <Dropdown trigger={['click']} placement="bottomRight" menu={{
+            selectable: true, selectedKeys: [appearance],
+            items: appearanceOptions.map(({ key, label, glyph }) => ({ key, label, icon: <DesktopGlyph name={glyph} /> })),
+            onClick: ({ key }) => setAppearance(key),
+          }}>
+            <Button type="text" className="icon-button" aria-haspopup="menu"
+              aria-label={'外观：' + currentAppearance.label} title={'外观：' + currentAppearance.label}
+              icon={<DesktopGlyph name={currentAppearance.glyph} />} />
+          </Dropdown> : icon(dark ? '浅色模式' : '深色模式', dark ? SunOutlined : MoonOutlined,
+            () => setAppearance(dark ? 'light' : 'dark'))}
         </div>
       </header>
       <div className="overview">
@@ -1012,7 +1047,7 @@ function App() {
         </Empty>}
         <BranchNotice.Provider value={setNotice}>
           <BoardQuery.Provider value={desktopWorkbench ? term : ''}>
-            {visible.map(g => <GroupTable key={g.id} group={g} term={desktopWorkbench ? term : ''} opened={!collapsed.has(g.id)} toggleGroup={toggle} showDetails={setActiveRow} openExternal={openExternal} terminalName={terminalName} checkedAt={board.checkedAt} onDelete={requestDelete} organizer={organizer} polished={visual === 'k'} entryRowId={entryRowId} onRowFocus={setFocusedRepo} onCopyGroup={!browserPreview && api?.copyWorktreeOverview ? copyGroup : undefined}
+            {visible.map(g => <GroupTable key={g.id} group={g} term={desktopWorkbench ? term : ''} opened={!collapsed.has(g.id)} toggleGroup={toggle} showDetails={setActiveRow} openExternal={openExternal} gitClient={gitClient} terminalName={terminalName} checkedAt={board.checkedAt} onDelete={requestDelete} organizer={organizer} polished={visual === 'k'} entryRowId={entryRowId} onRowFocus={setFocusedRepo} onCopyGroup={!browserPreview && api?.copyWorktreeOverview ? copyGroup : undefined}
               onCopyRepository={!browserPreview && api?.copyWorktreeOverview ? copyRepository : undefined} />)}
           </BoardQuery.Provider>
         </BranchNotice.Provider>
@@ -1032,15 +1067,31 @@ function App() {
           <span className="copy-shortcut"><kbd>⌘ C</kbd>复制分支</span>
           <span><kbd>↵</kbd>详情</span>
         </span>}
-        {!!board && <Dropdown trigger={['click']} menu={{
-          selectable: true, selectedKeys: [effectiveOverride],
-          items: [{ key: 'auto', label: '自动检测' }, { type: 'divider' },
-            ...terminalOptions.map(({ id, label }) => ({ key: id, label }))],
-          onClick: ({ key }) => { setTerminalOverride(key); localStorage.setItem('gitboard-terminal', key); },
-        }}>
-          <Button size="small" type="text" className="footer-terminal" icon={desktopWorkbench ? <DesktopGlyph name="terminal" /> : <CodeOutlined />}
-            aria-label={'默认终端：' + terminalName}>终端：{terminalName} <DownOutlined /></Button>
-        </Dropdown>}
+        <div className="footer-apps">
+          {desktopWorkbench && board && <Dropdown trigger={['click']} placement="topRight" menu={{
+            selectable: true, selectedKeys: [chosenClient?.id || 'auto'],
+            items: [{ key: 'auto', label: '自动检测' }, { type: 'divider' }, ...gitClientItems],
+            onClick: ({ key }) => {
+              setPreferredClient(key);
+              localStorage.setItem('gitboard-client', key);
+            },
+          }}>
+            <Button size="small" type="text" className="footer-terminal footer-client" icon={<DesktopGlyph name="external" />}
+              title="设置双击仓库、工作树及行内打开按钮使用的 Git 客户端"
+              aria-label={'默认 Git 客户端：' + (gitClient?.label || '未安装')}>
+              Git 客户端：{gitClient?.label || '未安装'} <DownOutlined />
+            </Button>
+          </Dropdown>}
+          {!!board && <Dropdown trigger={['click']} menu={{
+            selectable: true, selectedKeys: [effectiveOverride],
+            items: [{ key: 'auto', label: '自动检测' }, { type: 'divider' },
+              ...terminalOptions.map(({ id, label }) => ({ key: id, label }))],
+            onClick: ({ key }) => { setTerminalOverride(key); localStorage.setItem('gitboard-terminal', key); },
+          }}>
+            <Button size="small" type="text" className="footer-terminal" icon={desktopWorkbench ? <DesktopGlyph name="terminal" /> : <CodeOutlined />}
+              aria-label={'默认终端：' + terminalName}>终端：{terminalName} <DownOutlined /></Button>
+          </Dropdown>}
+        </div>
       </footer>
       {canOrganize && <Modal open={newGroup !== null} title="新建分组" onCancel={() => setNewGroup(null)}
         destroyOnHidden okText="新建" cancelText="取消" onOk={addGroup} okButtonProps={{ disabled: !newGroup?.trim() }}>
@@ -1096,10 +1147,7 @@ function App() {
             <React.Fragment key={i}>{i > 0 && <><wbr />/</>}{part}</React.Fragment>) : selected.path}</span></div>
           <div className="details-actions">
             <Dropdown trigger={['click']} menu={{
-              items: (board?.gitClients || []).map(client => ({
-                key: client.id, label: client.installed ? client.label : client.label + '（未安装）',
-                disabled: !client.installed,
-              })),
+              items: gitClientItems,
               onClick: ({ key }) => openExternal(selected.tree ? selected : selected.mainTree, key),
             }}>
               <Button size="small" icon={desktopWorkbench ? <DesktopGlyph name="external" /> : <ExportOutlined />}>用 Git 客户端打开 {desktopWorkbench ? <DesktopGlyph name="down" /> : <DownOutlined />}</Button>

@@ -45,6 +45,7 @@ const shapes = {
   search: <><circle cx="7" cy="7" r="3.75"/><path d="m9.8 9.8 3 3"/></>,
   refresh: <path d="M12.9 6a5 5 0 1 0 .1 4m-.05-7v3.2h-3.2"/>,
   groupAdd: <path d="M8 12.8H4a1.6 1.6 0 0 1-1.6-1.6V4.7A1.6 1.6 0 0 1 4 3.1h2.5l1.2 1.2h4.2a1.6 1.6 0 0 1 1.6 1.6v2.2m-4 3.6h4.5m-2.25-2.25v4.5"/>,
+  system: <><circle cx="8" cy="8" r="5.6"/><path fill="currentColor" stroke="none" d="M8 2.4a5.6 5.6 0 0 1 0 11.2z"/></>,
   moon: <path d="M11.9 9.9A5.3 5.3 0 0 1 6.1 4.1c0-.55.09-1.05.25-1.55a5.6 5.6 0 1 0 7.1 7.1c-.5.17-1 .25-1.55.25z"/>,
   sun: <><circle cx="8" cy="8" r="2.8"/><path d="M8 2v1.4m0 9.2V14M2 8h1.4m9.2 0H14M3.8 3.8l1 1m6.4 6.4 1 1m0-8.4-1 1m-6.4 6.4-1 1"/></>,
   chevron: <path d="M6 4l4 4-4 4"/>,
