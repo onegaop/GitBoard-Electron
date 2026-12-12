@@ -85,17 +85,25 @@ function treeRank(t) {
   if (t.staged || t.unstaged || t.untracked || t.ahead || t.behind) return 2;
   return 3;
 }
-function makeRows(group) {
+const aliasesKey = 'gitboard-repository-aliases-v1';
+function readAliases() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(aliasesKey));
+    return new Map(Object.entries(saved ?? {}).filter(([, value]) => typeof value === 'string' && value.trim()));
+  } catch { return new Map(); }
+}
+
+function makeRows(group, aliases) {
   return group.repos.map(repo => {
     const main = repo.mainTree;
-    const row = { ...repo, branch: main.branch, rowKey: repo.id };
+    const row = { ...repo, alias: aliases.get(String(repo.id)), branch: main.branch, rowKey: repo.id };
     if (repo.trees.length > 1) row.children = [...repo.trees].sort((a, b) => treeRank(a) - treeRank(b)).map(w => ({
       ...w, rowKey: repo.id + ':' + w.path, name: w.isMain ? '主工作树' : w.path.split('/').pop() || w.path,
       tree: true, changed: w.staged + w.unstaged + w.untracked, remote: Boolean(w.ahead || w.behind),
       clean: !w.detached && !!w.upstream && !w.missing && !w.error && !w.conflicts && !w.staged && !w.unstaged && !w.untracked && !w.ahead && !w.behind,
       fetchAt: repo.fetchAt, repoId: repo.id,
     }));
-    return { ...row, haystack: [row.name, row.path, row.branch, group.name, ...repo.trees.flatMap(w => [w.path, w.branch])].join('\0').toLocaleLowerCase() };
+    return { ...row, haystack: [row.alias, row.name, row.path, row.branch, group.name, ...repo.trees.flatMap(w => [w.path, w.branch])].join('\0').toLocaleLowerCase() };
   });
 }
 function statusBadge([color, label, detail]) {
@@ -163,7 +171,7 @@ function Status({ row, previewOverflow = false, detail = false }) {
     else if (!tree.divergent || !row.fetchAt) chips.push(['quiet', '未获取']);
   }
   if (desktopWorkbench) {
-    if (previewOverflow && chips.length > 2) return <StatusOverflow rowName={row.name} chips={chips} />;
+    if (previewOverflow && chips.length > 2) return <StatusOverflow rowName={row.alias || row.name} chips={chips} />;
     if (!chips.length && detail) return <span className="muted">无本地改动</span>;
     return <>
       <div className="badges">{chips.map(chip => {
@@ -196,7 +204,7 @@ function Status({ row, previewOverflow = false, detail = false }) {
       {uncommitted && <div className="uncommitted-line">{statusBadge(uncommitted)}</div>}
       {others.map(statusBadge)}
     </div>
-    {summarize && <StatusOverflow rowName={row.name} chips={chips} />}
+    {summarize && <StatusOverflow rowName={row.alias || row.name} chips={chips} />}
   </>;
 }
 // Table cells are memoized independently of search. Match against the entire
@@ -350,7 +358,7 @@ function navigateRow(e, record, showDetails) {
   }
 }
 
-const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleGroup, showDetails, openExternal, gitClient, terminalName, checkedAt, onDelete, organizer, polished, entryRowId, onRowFocus, onCopyGroup, onCopyRepository }) {
+const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleGroup, showDetails, renameRepo, openExternal, gitClient, terminalName, checkedAt, onDelete, organizer, polished, entryRowId, onRowFocus, onCopyGroup, onCopyRepository }) {
   const [expanded, setExpanded] = useState(() => organizer ? [...organizer.expanded.current] : []);
   const [shownClean, setShownClean] = useState(() => new Set(organizer?.clean.current));
   const cleanMemory = organizer?.clean;
@@ -372,7 +380,7 @@ const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleG
   React.useLayoutEffect(() => { setDismissed(old => old.size ? new Set() : old); }, [term]);
   const dataSource = useMemo(() => group.repos.map(repo => {
     if (!repo.children) return repo;
-    const linkedMatch = !!term && ![repo.name, repo.path, repo.branch, group.name]
+    const linkedMatch = !!term && ![repo.alias, repo.name, repo.path, repo.branch, group.name]
       .some(value => value?.toLocaleLowerCase().includes(term));
     const fold = row => !row.isMain && row.clean && !(linkedMatch &&
       [row.path, row.branch].some(value => value?.toLocaleLowerCase().includes(term)));
@@ -401,10 +409,17 @@ const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleG
           ? <span className="tree-node" aria-hidden="true">{r.isMain
             ? (desktopWorkbench ? <DesktopGlyph name="home" className="home" /> : <HomeFilled className="home" />) : <i className={'signal ' + statusColor(r)} />}</span>
           : <i aria-hidden className={'signal ' + statusColor(r)} />}
-        {organizer && !r.tree && <span className="preview-grip" aria-label={'拖动仓库：' + r.name}
+        {organizer && !r.tree && <span className="preview-grip" aria-label={'拖动仓库：' + (r.alias || r.name)}
           title={organizer.enabled ? '拖动排序；⌘ 点击可多选' : '清除筛选后可拖动排序'} draggable={organizer.enabled}
           onDragStart={e => organizer.start(e, 'r:' + r.id)} onDragEnd={organizer.end}>{desktopWorkbench ? <DesktopGlyph name="grip" /> : <HolderOutlined aria-hidden="true" />}</span>}
-        <span className="row-name" title={desktopWorkbench && r.tree ? r.path : r.name}><SearchHit text={r.name} /></span>
+        {desktopWorkbench && !r.tree ? <Dropdown trigger={['contextMenu']} menu={{
+          items: [{ key: 'rename', label: '修改显示名称…', icon: <EditOutlined /> }],
+          onClick: () => renameRepo(r),
+        }}>
+          <span className="row-name" title={r.alias ? r.alias + '\n原名：' + r.name : r.name}>
+            <SearchHit text={r.alias || r.name} />
+          </span>
+        </Dropdown> : <span className="row-name" title={desktopWorkbench && r.tree ? r.path : r.name}><SearchHit text={r.name} /></span>}
         {!r.tree && r.children && (desktopWorkbench
           ? <button type="button" className="tree-count" title={'展开或收起 ' + r.trees.length + ' 棵工作树'}
               aria-label={'切换工作树列表，共 ' + r.trees.length + ' 棵'}
@@ -430,14 +445,14 @@ const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleG
       const t = r.tree ? r : r.mainTree;
       const unavailable = t.missing || !!t.error;
       return <div className="actions">
-        {onCopyRepository && !r.tree && icon('复制仓库概况：' + r.name, desktopWorkbench ? desktopIcons.copy : CopyOutlined, () => void onCopyRepository(r))}
+        {onCopyRepository && !r.tree && icon('复制仓库概况：' + (r.alias || r.name), desktopWorkbench ? desktopIcons.copy : CopyOutlined, () => void onCopyRepository(r))}
         {icon(gitClient ? '在 ' + gitClient.label + ' 打开' : '未检测到 Git 客户端', desktopWorkbench ? desktopIcons.external : ExportOutlined, () => openExternal(t, gitClient.id), unavailable || !gitClient, '双击行')}
         {icon('在 ' + terminalName + ' 打开', desktopWorkbench ? desktopIcons.terminal : CodeOutlined, () => openExternal(t, 'terminal'), unavailable, '聚焦后按 Enter')}
         {icon('在 Finder 显示', desktopWorkbench ? desktopIcons.folder : FolderOpenOutlined, () => openExternal(t, 'finder'), unavailable, '聚焦后按 Enter')}
         {icon('查看详情', desktopWorkbench ? desktopIcons.inspector : InfoCircleOutlined, () => showDetails(r), false, '聚焦后按 Enter')}
       </div>;
     }},
-  ], [showDetails, openExternal, gitClient, terminalName, checkedAt, toggleClean, onDelete, onCopyRepository, organizer?.enabled, organizer?.start, organizer?.end]);
+  ], [showDetails, renameRepo, openExternal, gitClient, terminalName, checkedAt, toggleClean, onDelete, onCopyRepository, organizer?.enabled, organizer?.start, organizer?.end]);
 
   // Measure event-to-DOM mutation and next animation callback separately.
   // Neither metric is advertised as physical screen presentation time.
@@ -538,6 +553,35 @@ const GroupTable = React.memo(function GroupTable({ group, term, opened, toggleG
   </section>;
 });
 
+function RenameRepository({ repo, aliases, onSave, onCancel }) {
+  const [draft, setDraft] = useState(repo.alias || repo.name);
+  const [failed, setFailed] = useState(false);
+  const input = useRef(null);
+  const save = () => {
+    const name = draft.trim();
+    if (!name) return;
+    const next = new Map(aliases);
+    if (name === repo.name) next.delete(String(repo.id));
+    else next.set(String(repo.id), name);
+    try { localStorage.setItem(aliasesKey, JSON.stringify(Object.fromEntries(next))); }
+    catch { setFailed(true); return; }
+    onSave(next);
+  };
+  return <Modal open width={390} centered title="修改显示名称" onCancel={onCancel}
+    afterOpenChange={open => { if (open) input.current?.focus({ cursor: 'all' }); }}
+    okText="保存" cancelText="取消" onOk={save} okButtonProps={{ disabled: !draft.trim() }}
+    footer={(_, { CancelBtn, OkBtn }) => <div className="rename-actions">
+      <Button type="link" disabled={draft === repo.name} onClick={() => setDraft(repo.name)}>恢复原名</Button>
+      <CancelBtn /><OkBtn />
+    </div>}>
+    <Input ref={input} aria-label="仓库显示名称" maxLength={60} value={draft}
+      onChange={e => setDraft(e.target.value)}
+      onPressEnter={e => { if (!e.nativeEvent.isComposing) save(); }} />
+    <div className="rename-original">原名：{repo.name} · 仅修改本机看板显示</div>
+    {failed && <div role="alert">无法保存显示名称，请检查本机存储空间。</div>}
+  </Modal>;
+}
+
 function App() {
   const [visual, setVisual] = useState(() => {
     if (!abPreview) return canOrganize ? 'k' : 'a';
@@ -587,6 +631,8 @@ function App() {
       return saved && Array.isArray(saved.root) && saved.groups && Object.values(saved.groups).every(g => Array.isArray(g.items)) ? saved : null;
     } catch { return null; }
   });
+  const [aliases, setAliases] = useState(() => desktopWorkbench ? readAliases() : new Map());
+  const [renaming, setRenaming] = useState(null);
   const [newGroup, setNewGroup] = useState(null);
   const [groupError, setGroupError] = useState('');
   const [picked, setPicked] = useState(() => new Set());
@@ -766,7 +812,7 @@ function App() {
   }, [appearance]);
   useEffect(() => {
     function onKey(e) {
-      if (e.defaultPrevented || e.isComposing || activeRow || newGroup !== null || deleteTarget || manualFetchConfirm) return;
+      if (e.defaultPrevented || e.isComposing || renaming || activeRow || newGroup !== null || deleteTarget || manualFetchConfirm) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         search.current?.focus({ cursor: 'all' });
@@ -782,7 +828,7 @@ function App() {
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [refresh, activeRow, newGroup, deleteTarget, manualFetchConfirm, query, status]);
+  }, [refresh, renaming, activeRow, newGroup, deleteTarget, manualFetchConfirm, query, status]);
   const source = board?.groups;
   const activeLayout = useMemo(() => canOrganize && source ? (abPreview ? layout ?? initialLayout(source) : reconcileLayout(layout, source)) : null, [source, layout]);
   useEffect(() => {
@@ -880,8 +926,8 @@ function App() {
   };
   const groups = useMemo(() => {
     const ordered = canOrganize && activeLayout ? materialize(activeLayout, source) : source || [];
-    return ordered.map(g => ({ ...g, repos: makeRows(g) }));
-  }, [source, activeLayout]);
+    return ordered.map(g => ({ ...g, repos: makeRows(g, aliases) }));
+  }, [source, activeLayout, aliases]);
   const copyGroup = useCallback(async groupId => {
     const group = groups.find(candidate => candidate.id === groupId);
     if (!group || !api?.copyWorktreeOverview) return;
@@ -895,7 +941,7 @@ function App() {
   const copyRepository = useCallback(async repo => {
     try {
       await api.copyWorktreeOverview(formatRepositoryOverview(repo, board?.checkedAt));
-      setNotice({ message: '已复制「' + repo.name + '」工作树概况' });
+      setNotice({ message: '已复制「' + (repo.alias || repo.name) + '」工作树概况' });
     } catch {
       setNotice({ error: true, message: '复制仓库概况失败' });
     }
@@ -1047,7 +1093,7 @@ function App() {
         </Empty>}
         <BranchNotice.Provider value={setNotice}>
           <BoardQuery.Provider value={desktopWorkbench ? term : ''}>
-            {visible.map(g => <GroupTable key={g.id} group={g} term={desktopWorkbench ? term : ''} opened={!collapsed.has(g.id)} toggleGroup={toggle} showDetails={setActiveRow} openExternal={openExternal} gitClient={gitClient} terminalName={terminalName} checkedAt={board.checkedAt} onDelete={requestDelete} organizer={organizer} polished={visual === 'k'} entryRowId={entryRowId} onRowFocus={setFocusedRepo} onCopyGroup={!browserPreview && api?.copyWorktreeOverview ? copyGroup : undefined}
+            {visible.map(g => <GroupTable key={g.id} group={g} term={desktopWorkbench ? term : ''} opened={!collapsed.has(g.id)} toggleGroup={toggle} showDetails={setActiveRow} renameRepo={setRenaming} openExternal={openExternal} gitClient={gitClient} terminalName={terminalName} checkedAt={board.checkedAt} onDelete={requestDelete} organizer={organizer} polished={visual === 'k'} entryRowId={entryRowId} onRowFocus={setFocusedRepo} onCopyGroup={!browserPreview && api?.copyWorktreeOverview ? copyGroup : undefined}
               onCopyRepository={!browserPreview && api?.copyWorktreeOverview ? copyRepository : undefined} />)}
           </BoardQuery.Provider>
         </BranchNotice.Provider>
@@ -1093,6 +1139,8 @@ function App() {
           </Dropdown>}
         </div>
       </footer>
+      {renaming && <RenameRepository repo={renaming} aliases={aliases} onCancel={() => setRenaming(null)}
+        onSave={next => { setAliases(next); setRenaming(null); }} />}
       {canOrganize && <Modal open={newGroup !== null} title="新建分组" onCancel={() => setNewGroup(null)}
         destroyOnHidden okText="新建" cancelText="取消" onOk={addGroup} okButtonProps={{ disabled: !newGroup?.trim() }}>
         <Input aria-label="分组名称" autoFocus maxLength={40} placeholder="分组名称" value={newGroup ?? ''}
@@ -1135,7 +1183,10 @@ function App() {
             action={!deletePlan && !inspectingDelete && <Button size="small" onClick={inspectAgain}>重新检查</Button>} />}</>}
       </Modal>
       <Drawer rootClassName={desktopWorkbench ? 'desktop-inspector' : undefined} title={desktopWorkbench && selected
-        ? <span className="inspector-title"><DesktopGlyph name={selected.tree ? 'tree' : 'repo'} />{selected.name}</span>
+        ? <span className="inspector-title"><DesktopGlyph name={selected.tree ? 'tree' : 'repo'} />
+            <span title={selected.name}>{selected.alias || selected.name}</span>
+            {!selected.tree && icon('修改显示名称', EditOutlined, () => setRenaming(selected))}
+          </span>
         : selected?.name ?? '详细信息'} open={!!activeRow} size={desktopWorkbench ? 408 : 360}
         onClose={() => {
           if (desktopWorkbench && activeRow) setExitingRow(activeRow);

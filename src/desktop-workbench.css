@@ -639,3 +639,10 @@ body:has(.desktop-inspector .details[data-desktop]) .ant-popover:has(.change-pre
 @media (max-width:790px) {
   .window[data-ab=k][data-workbench] .footer .row-shortcuts .copy-shortcut { display:none; }
 }
+
+.rename-original { margin-top:8px; font-size:12px; line-height:1.5; opacity:.7; overflow-wrap:anywhere; }
+.rename-actions { display:flex; gap:8px; }
+.rename-actions .ant-btn-link { margin-right:auto; padding-inline:0; }
+.rename-actions .ant-btn-link:not(:disabled) { color:inherit; }
+.inspector-title .icon-button { flex:none; opacity:.7; }
+.inspector-title .icon-button:hover { opacity:1; }
