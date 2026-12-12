@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld('gitBoard', Object.freeze({
   inspectWorktreeRemoval: (repoId, path, missing) => ipcRenderer.invoke('board:inspect-worktree-removal', repoId, path, missing),
   removeWorktree: (repoId, path, missing, token) => ipcRenderer.invoke('board:remove-worktree', repoId, path, missing, token),
   fetchRemote: () => ipcRenderer.invoke('board:fetch'),
+  lastManualFetch: () => ipcRenderer.invoke('board:last-manual-fetch'),
+  onFetchProgress: callback => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('board:fetch-progress', listener);
+    return () => ipcRenderer.removeListener('board:fetch-progress', listener);
+  },
   onRemoteResult: callback => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('board:remote-result', listener);

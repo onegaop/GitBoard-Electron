@@ -20,7 +20,11 @@ test('explicit Fetch updates a local test remote without moving the checked-out 
     const seed = git(repo, 'rev-parse', 'HEAD');
     git(repo, 'push', origin, 'HEAD:refs/heads/probe');
     git(repo, 'remote', 'add', 'local-fixture', origin);
-    const ret = await fetchRegistered([{ repos: [{ id: 'test', path: repo, mainTree: {} }] }]);
+    const progress = [];
+    const entry = { id: 'test', path: repo, mainTree: {} };
+    const ret = await fetchRegistered([{ repos: [entry, { ...entry, id: 'duplicate' }] }], rows => progress.push(rows));
+    assert.deepEqual(progress.map(rows => rows.map(row => row.status)), [['waiting'], ['running'], ['fetched']]);
+    assert.ok(ret.results.duplicate);
     assert.equal(ret.fetched, 1);
     assert.equal(ret.failed, 0);
     assert.equal(git(repo, 'rev-parse', 'HEAD'), seed);
@@ -28,7 +32,12 @@ test('explicit Fetch updates a local test remote without moving the checked-out 
     assert.equal(git(repo, 'rev-parse', 'refs/remotes/local-fixture/probe'), seed);
     assert.ok(ret.results.test);
     git(repo, 'remote', 'remove', 'local-fixture');
-    assert.equal((await fetchRegistered([{ repos: [{ id: 'test', path: repo, mainTree: {} }] }])).skipped, 1);
+    assert.equal((await fetchRegistered([{ repos: [entry] }], rows => progress.push(rows))).skipped, 1);
+    assert.equal(progress.at(-1)[0].status, 'skipped');
+    git(repo, 'remote', 'add', 'broken', path.join(base, 'private-address'));
+    assert.equal((await fetchRegistered([{ repos: [entry] }], rows => progress.push(rows))).failed, 1);
+    assert.equal(progress.at(-1)[0].status, 'failed');
+    assert.doesNotMatch(JSON.stringify(progress), /private-address/);
   } finally {
     await rm(base, { recursive: true, force: true });
   }

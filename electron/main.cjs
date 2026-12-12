@@ -84,24 +84,61 @@ function publicBoard(state) {
     },
   };
 }
-function triggerRemoteFetch() {
-  if (fetchInFlight) return fetchInFlight;
+function broadcast(channel, payload) {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && window.webContents.getURL() === pathToFileURL(entry).href) {
+      window.webContents.send(channel, payload);
+    }
+  }
+}
+
+let currentFetch;
+let lastManualFetch;
+function triggerRemoteFetch(manual = false) {
+  // A manual request can join the scheduled job without starting a second fetch.
+  if (fetchInFlight) {
+    if (manual) currentFetch.watch();
+    return fetchInFlight;
+  }
+  let watching = manual;
+  let progress = { phase: 'checking', started: Date.now(), rows: [] };
+  let timer;
+  const publish = () => {
+    clearTimeout(timer);
+    timer = null;
+    if (!watching) return;
+    lastManualFetch = progress;
+    broadcast('board:fetch-progress', progress);
+  };
+  currentFetch = { watch() { watching = true; publish(); } };
+  publish();
   fetchInFlight = (async () => {
     const state = await readBoard(true);
-    const { fetched, skipped, failed, results } = await fetchRegistered(state.groups);
+    const { fetched, skipped, failed, results } = await fetchRegistered(state.groups, rows => {
+      progress = { ...progress, phase: 'fetching', rows };
+      if (watching && !timer) timer = setTimeout(publish, 80);
+    });
+    progress = { ...progress, phase: 'refreshing' };
+    publish();
     Object.assign(remotePrefs.lastFetch, results);
     await saveRemotePreferences().catch(() => {});
     const data = publicBoard(await readBoard(true));
     const payload = { data, fetched, skipped, failed };
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed() && window.webContents.getURL() === pathToFileURL(entry).href) {
-        window.webContents.send('board:remote-result', payload);
-      }
-    }
+    broadcast('board:remote-result', payload);
+    progress = { ...progress, phase: 'done' };
     return payload;
-  })().finally(() => { fetchInFlight = null; });
+  })().finally(() => {
+    fetchInFlight = currentFetch = null;
+    progress = { ...progress, ended: Date.now(), phase: progress.phase === 'done' ? 'done' : 'error' };
+    publish();
+  });
   return fetchInFlight;
 }
+
+ipcMain.handle('board:last-manual-fetch', event => {
+  if (!validSender(event)) throw new Error('Unknown frame');
+  return lastManualFetch;
+});
 
 ipcMain.handle('board:snapshot', (event, force) => {
   if (!validSender(event)) throw new Error('Unknown frame');
@@ -161,7 +198,7 @@ ipcMain.handle('board:remote-mode', async (event, auto) => {
 });
 ipcMain.handle('board:fetch', event => {
   if (!validSender(event)) throw new Error('Unknown frame');
-  return triggerRemoteFetch();
+  return triggerRemoteFetch(true);
 });
 async function refreshRemovalRepository(repo) {
   // A full scan started before deletion can finish with the old registration.

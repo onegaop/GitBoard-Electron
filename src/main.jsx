@@ -10,6 +10,7 @@ import 'antd/dist/reset.css';
 import './styles.css';
 import './desktop-workbench.css';
 import { BoardPreview, BranchNotice, BranchTools, branchSymbol } from './desktop-branch.jsx';
+import { RemoteFetch } from './remote-fetch.jsx';
 import { DesktopGlyph, desktopIcons } from './workbench-glyphs.jsx';
 import { deletionBlock, formatRepositoryOverview, formatWorktreeOverview } from './worktree-overview.mjs';
 import { initialLayout, createGroup, moveItems, materialize, reconcileLayout, previewLayoutKey, localLayoutKey } from '../dev/ab-layout.mjs';
@@ -653,7 +654,6 @@ function App() {
   const [exitingRow, setExitingRow] = useState(null);
   const selected = activeRow ?? exitingRow;
   const [notice, setNotice] = useState(null);
-  const [remoteBusy, setRemoteBusy] = useState(false);
   const [manualFetchConfirm, setManualFetchConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -779,25 +779,16 @@ function App() {
   useEffect(() => { void refresh(false); }, [refresh]);
   useEffect(() => api?.onRemoteResult?.(({ data, fetched, skipped, failed }) => {
     setBoard(data);
-    setNotice({ error: failed > 0, message: `远端获取：${fetched} 成功${skipped ? `，${skipped} 无远端` : ''}${failed ? `，${failed} 失败` : ''}` });
+    setNotice({ error: failed > 0, message: `远端获取：${fetched} 成功${skipped ? `，${skipped} 跳过` : ''}${failed ? `，${failed} 失败` : ''}` });
   }), []);
   const remoteAction = useCallback(async key => {
     if (browserPreview || !board) return;
-    if (key === "fetch") { setManualFetchConfirm(true); return; }
     try {
       const mode = await api.setRemoteMode(key === 'auto');
       setBoard(current => ({ ...current, remote: mode }));
       setNotice({ message: mode.auto ? `每 ${mode.intervalMinutes} 分钟获取远端` : '已切换为手动获取' });
     } catch { setNotice({ error: true, message: '无法保存远端获取设置' }); }
   }, [board]);
-  const fetchNow = useCallback(async () => {
-    setManualFetchConfirm(false);
-    setRemoteBusy(true);
-    try { await api.fetchRemote(); }
-    catch { setNotice({ error: true, message: '远端获取失败，请重试' }); }
-    finally { setRemoteBusy(false); }
-  }, []);
-
   useEffect(() => {
     if (desktopWorkbench) return;
     if (!query) { setDelayedTerm(''); return; }
@@ -1037,26 +1028,8 @@ function App() {
           {abPreview && !!board && <Button className="remote-mode" disabled title="样例预览不获取远端">
             <span>远端获取</span><span className="remote-mode-value">手动</span><DownOutlined aria-hidden="true" />
           </Button>}
-          {!!board && !browserPreview && <Dropdown trigger={['click']} menu={{
-            selectable: true, selectedKeys: [remoteAuto ? 'auto' : 'manual'],
-            items: [
-              { key: 'manual', label: '手动获取', title: '仅在你点击立即获取时运行' },
-              { key: 'auto', label: '自动获取（每 ' + remoteInterval + ' 分钟）', title: '仅在 GitBoard 运行时' },
-              { type: 'divider' },
-              { key: 'fetch', label: '立即获取全部远端…', disabled: remoteBusy },
-            ],
-            onClick: ({ key }) => void remoteAction(key),
-          }}>
-            <Button className="remote-mode" loading={remoteBusy} aria-haspopup="menu"
-              title={remoteAuto ? 'GitBoard 运行时每 ' + remoteInterval + ' 分钟获取' : '仅在你点击立即获取时运行'}
-              aria-label={'远端获取：' + (remoteAuto ? '自动' : '手动')}>
-              <span>远端获取</span>
-              <span className="remote-mode-value" data-auto={remoteAuto}>
-                {remoteAuto ? '自动 · ' + remoteInterval + ' 分钟' : '手动'}
-              </span>
-              <DesktopGlyph name="down" />
-            </Button>
-          </Dropdown>}
+          {!!board && desktopWorkbench && <RemoteFetch api={api} aliases={aliases} auto={remoteAuto}
+            interval={remoteInterval} setMode={remoteAction} confirm={manualFetchConfirm} setConfirm={setManualFetchConfirm} />}
           {organizer && !browserPreview && icon('添加仓库', desktopWorkbench ? desktopIcons.add : PlusOutlined, () => void addRepository())}
           {organizer && icon('新建分组', desktopWorkbench ? desktopIcons.groupAdd : FolderAddOutlined, () => { setGroupError(''); setNewGroup(''); })}
           {desktopWorkbench ? <Dropdown trigger={['click']} placement="bottomRight" menu={{
@@ -1147,10 +1120,6 @@ function App() {
           onChange={e => { setNewGroup(e.target.value); setGroupError(''); }} onPressEnter={addGroup} />
         {groupError && <div className="preview-group-error" role="alert">{groupError}</div>}
       </Modal>}
-      <Modal open={manualFetchConfirm} title="获取全部仓库的远端更新？" onCancel={() => setManualFetchConfirm(false)}
-        okText="获取远端" cancelText="取消" onOk={() => void fetchNow()}>
-        只执行 Fetch，更新远端引用，不合并提交、不切换分支。
-      </Modal>
       <Modal open={!!deleteTarget} title={deleteTarget?.missing ? '删除失联的工作树？' : '删除工作树？'}
         confirmLoading={deleting} okButtonProps={{ danger: true, disabled: !deletePlan || inspectingDelete }}
         okText="删除工作树" cancelText="取消" closable={!deleting} mask={{ closable: !deleting }} keyboard={!deleting}

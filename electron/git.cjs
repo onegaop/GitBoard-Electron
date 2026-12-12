@@ -18,8 +18,9 @@ function queue(limit) {
 }
 const runBounded = queue(5);
 function git(cwd, ...args) { return executeGit(cwd, args, false); }
-function executeGit(cwd, args, fetch) {
+function executeGit(cwd, args, fetch, onStart) {
   return runBounded(() => new Promise((resolve, reject) => {
+    onStart?.();
     execFile('/usr/bin/git', [
       '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', cwd, ...args,
     ], {
@@ -184,22 +185,57 @@ async function collectBoard(file = configPath, fetchOverrides = {}, addedRepos =
   };
 }
 
-async function fetchRegistered(groups) {
+// Only send a category to the UI. Git stderr may include credentials or remote URLs.
+function fetchFailure(error) {
+  if (error.killed || /timed out/i.test(error.message)) return '连接超时';
+  if (/authentication|permission denied|could not read username|403|401/i.test(error.message)) return '认证或权限不足';
+  if (/could not resolve|failed to connect|connection|network is unreachable/i.test(error.message)) return '网络连接失败';
+  if (/not found|does not appear to be a git repository/i.test(error.message)) return '远端仓库不可用';
+  if (/cannot lock ref/i.test(error.message)) return '更新引用失败';
+  return '请检查远端配置';
+}
+
+async function fetchRegistered(groups, onProgress) {
   const paths = new Map();
   for (const group of groups) for (const repo of group.repos) {
-    if (repo.mainTree.missing || repo.mainTree.error || !path.isAbsolute(repo.path)) continue;
-    const key = path.resolve(repo.path);
-    if (!paths.has(key)) paths.set(key, []);
-    paths.get(key).push(repo.id);
+    if (typeof repo.path !== 'string') continue;
+    const directory = path.resolve(repo.path);
+    const available = !repo.mainTree.missing && !repo.mainTree.error && path.isAbsolute(repo.path);
+    if (!paths.has(directory)) paths.set(directory, { repo, ids: [] });
+    const item = paths.get(directory);
+    if (available) {
+      if (!item.ids.length) item.repo = repo;
+      item.ids.push(repo.id);
+    }
   }
   const report = { fetched: 0, skipped: 0, failed: 0, results: {} };
-  await Promise.all(Array.from(paths, async ([directory, ids]) => {
+  const rows = Array.from(paths.values(), ({ repo }) => ({ id: repo.id, name: repo.name, status: 'waiting' }));
+  const update = (index, status, reason) => {
+    rows[index] = { ...rows[index], status, reason };
+    onProgress?.(rows.slice());
+  };
+  onProgress?.(rows.slice());
+  await Promise.all(Array.from(paths, async ([directory, { ids }], index) => {
+    if (!ids.length) {
+      report.skipped++;
+      update(index, 'skipped', '本地仓库不可用');
+      return;
+    }
     try {
-      if (!(await git(directory, 'remote')).trim()) { report.skipped++; return; }
-      await executeGit(directory, ['fetch', '--all', '--no-recurse-submodules', '--no-auto-maintenance'], true);
+      if (!(await git(directory, 'remote')).trim()) {
+        report.skipped++;
+        update(index, 'skipped', '无远端');
+        return;
+      }
+      await executeGit(directory, ['fetch', '--all', '--no-recurse-submodules', '--no-auto-maintenance'], true,
+        () => update(index, 'running'));
       report.fetched++;
       for (const id of ids) report.results[id] = Date.now();
-    } catch { report.failed++; }
+      update(index, 'fetched');
+    } catch (error) {
+      report.failed++;
+      update(index, 'failed', fetchFailure(error));
+    }
   }));
   return report;
 }
